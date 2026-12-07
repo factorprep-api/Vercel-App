@@ -32,7 +32,7 @@ create unique index if not exists help_videos_page_name_key
 -- must be readable by everyone. Drop-and-recreate makes this idempotent —
 -- it's a no-op if policies.sql already applied the identical policy.
 drop policy if exists hv_select on public.help_videos;
-create policy hv_select on public.help_videos for select using true;
+create policy hv_select on public.help_videos for select using (true);
 
 -- ---------- UPSERT: NEW PROGRAM BUILDER VIDEO ----------
 insert into public.help_videos (page_name, video_url) values
