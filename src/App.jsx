@@ -6,6 +6,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 
 // Lazy load pages for code splitting
 const Login = lazy(() => import('./pages/Login'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const AthleteHub = lazy(() => import('./pages/AthleteHub'));
 const CoachHub = lazy(() => import('./pages/CoachHub'));
 const MyProgress = lazy(() => import('./pages/MyProgress'));
@@ -72,6 +73,14 @@ export default function App() {
           )
         } />
         
+        <Route path="/reset-password" element={
+          // Public (no ProtectedRoute): the Supabase recovery token in the URL
+          // establishes the session — the page itself validates the link.
+          <Suspense fallback={<LoadingFallback />}>
+            <ResetPassword />
+          </Suspense>
+        } />
+
         <Route path="/" element={
           isAuthenticated ? (
             <AppShell>

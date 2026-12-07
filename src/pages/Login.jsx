@@ -91,7 +91,15 @@ export default function Login() {
     setError('');
 
     try {
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email);
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
+        // v1.13.1: explicit redirect — without this Supabase falls back to the
+        // project's Site URL (which was left at http://localhost:3000), so the
+        // email link dead-ended with "localhost:3000 refused to connect" for
+        // anyone off the dev machine. window.location.origin works everywhere:
+        // production and local dev alike (must be allow-listed in the Supabase
+        // dashboard under Auth → URL Configuration → Redirect URLs).
+        redirectTo: `${window.location.origin}/reset-password`
+      });
       if (resetError) throw resetError;
       setShowForgot(false);
       setEmail('');
