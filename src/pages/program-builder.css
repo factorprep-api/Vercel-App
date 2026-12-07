@@ -21,6 +21,8 @@
 .pb-label { font-weight: bold; font-size: 12px; color: #555; display: block; margin-bottom: 4px; }
 .pb-input, .pb-select, .pb-textarea { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-size: 13px; outline: none; font-family: inherit; }
 .pb-input:focus, .pb-select:focus, .pb-textarea:focus { border-color: #008ed3; }
+.pb-input[type='number']::-webkit-outer-spin-button, .pb-input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.pb-input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 .pb-textarea { resize: vertical; min-height: 50px; }
 
 .pb-add-btn, .pb-save-btn { width: 100%; padding: 12px; background: #008ed3; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; transition: background 0.15s; }
