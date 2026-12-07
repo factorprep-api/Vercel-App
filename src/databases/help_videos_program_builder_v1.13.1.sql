@@ -27,6 +27,13 @@ where a.page_name = b.page_name
 create unique index if not exists help_videos_page_name_key
   on public.help_videos (page_name);
 
+-- ---------- SELECT POLICY (safety net) ----------
+-- The app reads this table with the anon/authenticated key, so every row
+-- must be readable by everyone. Drop-and-recreate makes this idempotent —
+-- it's a no-op if policies.sql already applied the identical policy.
+drop policy if exists hv_select on public.help_videos;
+create policy hv_select on public.help_videos for select using true;
+
 -- ---------- UPSERT: NEW PROGRAM BUILDER VIDEO ----------
 insert into public.help_videos (page_name, video_url) values
   ('Program Builder', 'https://factorprep-videos.b-cdn.net/Program%20Builder%20Help%20Video.mp4')
@@ -34,4 +41,4 @@ on conflict (page_name) do update
   set video_url = excluded.video_url;
 
 -- ---------- VERIFY ----------
-select page_name, video_url from public.help_videos where page_name = 'Program Builder';
+select page_name, video_url from public.help_videos order by page_name;
