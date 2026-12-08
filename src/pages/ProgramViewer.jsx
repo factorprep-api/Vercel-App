@@ -624,6 +624,19 @@ export default function ProgramViewer() {
     });
   }
 
+  // Pill consistency: the info-card pills (Notes / Video / Guidance) toggle the
+  // card just like the exercise Media pill - clicking the active, open pill
+  // collapses the card; clicking any other pill opens it on that tab. The
+  // chevron remains an independent open/close control.
+  function handleInfoTab(tab) {
+    if (noteCardOpen && noteTab === tab) {
+      setNoteCardOpen(false);
+    } else {
+      setNoteTab(tab);
+      setNoteCardOpen(true);
+    }
+  }
+
   function handleInputChange(groupId, detailIdx, field, value) {
     const key = groupId + '_' + detailIdx;
     setInputValues(prev => ({ ...prev, [key]: { ...prev[key], [field]: value } }));
@@ -735,17 +748,17 @@ export default function ProgramViewer() {
           <div className={`pv-coach-note${noteCardOpen ? '' : ' pv-info-collapsed'}`}>
             <div className="pv-info-tabs">
               {coachNote && (
-                <button className={`pv-info-tab${noteTab === 'notes' ? ' active' : ''}`} onClick={() => { setNoteTab('notes'); setNoteCardOpen(true); }}>
+                <button className={`pv-info-tab${noteTab === 'notes' ? ' active' : ''}`} onClick={() => handleInfoTab('notes')}>
                   <MessageSquare size={13} /> Notes
                 </button>
               )}
               {programMediaUrl && (
-                <button className={`pv-info-tab${noteTab === 'video' ? ' active' : ''}`} onClick={() => { setNoteTab('video'); setNoteCardOpen(true); }}>
+                <button className={`pv-info-tab${noteTab === 'video' ? ' active' : ''}`} onClick={() => handleInfoTab('video')}>
                   <Video size={13} /> {getMediaType(programMediaUrl) === 'audio' ? 'Audio' : (programMediaUrl.toLowerCase().includes('.png') || programMediaUrl.toLowerCase().includes('.jpg')) ? 'Image' : 'Video'}
                 </button>
               )}
               {guidanceSheets.length > 0 && (
-                <button className={`pv-info-tab${noteTab === 'guidance' ? ' active' : ''}`} onClick={() => { setNoteTab('guidance'); setNoteCardOpen(true); }}>
+                <button className={`pv-info-tab${noteTab === 'guidance' ? ' active' : ''}`} onClick={() => handleInfoTab('guidance')}>
                   <ShieldAlert size={13} /> Guidance
                 </button>
               )}
