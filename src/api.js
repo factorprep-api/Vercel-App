@@ -1671,19 +1671,65 @@ export const getAthleteByEmail = async (email) => {
 
 export const saveSession = async (payload) => {
   try {
-    const { data: byName } = await supabase.from('athletes').select('id').ilike('name', payload.athlete).limit(1);
-    if (!byName || byName.length === 0) return { status: 'Error', message: 'Athlete not found' };
-    const athleteId = byName[0].id;
+    // Session RPE is NOT NULL with a CHECK (1-10) constraint in the database.
+    // The old code defaulted a missing RPE to 0 — which used to write a junk
+    // zero-load row and now hard-fails the whole save with
+    // session_logs_actual_rpe_check. Validate up front so the athlete gets a
+    // friendly message instead of a raw constraint error.
+    const actualMins = parseInt(payload.duration) || 0;
+    const actualRpe = parseInt(payload.rpe) || 0;
+    if (actualRpe < 1 || actualRpe > 10) {
+      return { status: 'Error', message: 'Session RPE must be between 1 and 10.' };
+    }
 
-    const { error: sErr } = await supabase.from('session_logs').insert({
-      athlete_id: athleteId,
-      session_type: payload.type || 'Gym Workout',
-      date: payload.date || new Date().toISOString().split('T')[0],
-      actual_mins: parseInt(payload.duration) || 0,
-      actual_rpe: parseInt(payload.rpe) || 0,
-      notes: payload.notes || ''
-    }).select('id').single();
+    // Completed FROM a proposed session (paperclip entry): the proposal row is
+    // the authority — attach the log to it via session_id so the schedule
+    // entry flips to "Actual" and the DB trigger archives the transient
+    // assignment. Otherwise this is a plain save resolved by athlete name.
+    let athleteId;
+    let sessionRow;
+    if (payload.sessionId) {
+      const { data: prop, error: propErr } = await supabase
+        .from('schedule_sessions')
+        .select('id, athlete_id, team_id, session_type, location')
+        .eq('id', payload.sessionId)
+        .maybeSingle();
+      if (propErr) return { status: 'Error', message: propErr.message };
+      if (!prop) return { status: 'Error', message: 'Proposed session not found' };
+      athleteId = prop.athlete_id;
+      // NOTE: actual_load is a GENERATED column in session_logs — never
+      // insert it; the database computes it from actual_mins × actual_rpe.
+      sessionRow = {
+        session_id: prop.id,
+        athlete_id: prop.athlete_id,
+        team_id: prop.team_id,  // schema: team_id required when session_id is set
+        session_type: prop.session_type,
+        date: payload.date || new Date().toISOString().split('T')[0],
+        actual_mins: actualMins,
+        actual_rpe: actualRpe,
+        location: payload.location || prop.location || '',
+        notes: payload.notes || '',
+        audit_mode: payload.auditMode || null,
+        audit_notes: null
+      };
+    } else {
+      const { data: byName } = await supabase.from('athletes').select('id').ilike('name', payload.athlete).limit(1);
+      if (!byName || byName.length === 0) return { status: 'Error', message: 'Athlete not found' };
+      athleteId = byName[0].id;
+      // NOTE: actual_load is a GENERATED column in session_logs — never insert it.
+      sessionRow = {
+        session_id: null,
+        athlete_id: athleteId,
+        session_type: payload.type || 'Gym Workout',
+        date: payload.date || new Date().toISOString().split('T')[0],
+        actual_mins: actualMins,
+        actual_rpe: actualRpe,
+        location: payload.location,
+        notes: payload.notes || ''
+      };
+    }
 
+    const { error: sErr } = await supabase.from('session_logs').insert(sessionRow).select('id').single();
     if (sErr) return { status: 'Error', message: sErr.message };
 
     if (payload.sets && payload.sets.length > 0) {

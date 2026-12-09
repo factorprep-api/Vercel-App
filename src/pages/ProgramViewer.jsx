@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Play, Video, Image as ImageIcon, Save, CheckCircle, MessageSquare, UserPlus, Globe, Timer, Pause, Plus, Minus, X, ArrowLeft, ShieldAlert, ChevronDown, ChevronUp } from 'lucide-react';
 import { getYouTubeId } from '../utils/helpers';
 import { useAuth } from '../hooks/useAuth';
-import { getAthleteByEmail, saveSession, getMediaType, getLatestMaxes, fetchLogbookByAthlete, saveScheduleSession, fetchPrograms, fetchLibrary, fetchEntitledPods, fetchProgramGuidance } from '../api';
+import { getAthleteByEmail, saveSession, getMediaType, getLatestMaxes, fetchLogbookByAthlete, fetchPrograms, fetchLibrary, fetchEntitledPods, fetchProgramGuidance } from '../api';
 import HelpButton from '../components/HelpButton';
 import './program-viewer.css';
 
@@ -669,12 +669,11 @@ export default function ProgramViewer() {
       });
     });
     if (!setsToLog.length) { alert('Nothing to save.'); return; }
-    if (activePods.includes('schedule')) {
-      setPendingSets(setsToLog);
-      setShowSrpeModal(true);
-    } else {
-      executeSave(setsToLog);
-    }
+    // Always collect duration + session RPE: the database requires RPE (1-10)
+    // on every session_logs row, so a save can no longer happen without it —
+    // and the actuals are worth capturing regardless of which pods are on.
+    setPendingSets(setsToLog);
+    setShowSrpeModal(true);
   }
 
   async function executeSave(setsToLog, dur = null, rpeVal = null) {
@@ -683,22 +682,23 @@ export default function ProgramViewer() {
     const loggedProgStr = selectedProgram;
     const sessionCategory = programCategory || 'Gym Workout';
     const payload = { athlete: athleteName, prog: loggedProgStr, sets: setsToLog };
+    if (dur !== null && rpeVal !== null) {
+      // The sRPE modal actuals ride INTO saveSession — ONE session_logs write
+      // does everything now. When linkedSessionId is set, saveSession attaches
+      // the row to the proposal (session_id) so the schedule flips to
+      // "Actual"; the old flow wrote a SECOND row through saveScheduleSession,
+      // which double-logged — and its 0-RPE partner row is what violated the
+      // session_logs_actual_rpe_check constraint.
+      payload.sessionId = linkedSessionId || null;
+      payload.type = sessionCategory;
+      payload.duration = dur;
+      payload.rpe = rpeVal;
+      payload.location = 'App Logged';
+      payload.notes = `Program: ${loggedProgStr}`;
+    }
     try {
       const res = await saveSession(payload);
       if (res.status === 'Success') {
-        if (dur !== null && rpeVal !== null) {
-          if (linkedSessionId) {
-            // Completed FROM a proposed session (paperclip entry): log the
-            // actuals against the proposal (Branch 1) so the session flips to
-            // "Actual" and load analytics link correctly. The DB trigger
-            // archives the transient assignment automatically.
-            const schedPayload = { sessionId: linkedSessionId, actualMins: parseInt(dur), actualRpe: parseInt(rpeVal), notes: `Program: ${loggedProgStr}` };
-            await saveScheduleSession(schedPayload);
-          } else {
-            const schedPayload = { email: userEmail, athlete: athleteName, type: sessionCategory, proposedMins: 0, proposedRpe: 0, actualMins: parseInt(dur), actualRpe: parseInt(rpeVal), location: 'App Logged', notes: `Program: ${loggedProgStr}`, status: 'Actual' };
-            await saveScheduleSession(schedPayload);
-          }
-        }
         setSaveSuccess(true);
         setShowSrpeModal(false);
         setTimeout(() => navigate(linkedSessionId ? '/athlete-schedule' : '/athlete-hub'), 2000);
