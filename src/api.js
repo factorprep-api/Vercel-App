@@ -2143,7 +2143,22 @@ export const addExerciseToLibrary = async (exerciseData) => {
     if (exerciseData.formula === 'yes' || exerciseData.formula === 'weight') metricType = 'weight';
     else if (exerciseData.formula === 'time') metricType = 'time';
     else if (exerciseData.formula === 'distance') metricType = 'distance';
-    else if (exerciseData.formula === 'reps_only') metricType = 'reps_only';
+    else if (exerciseData.formula === 'reps_only') metricType = null; // no formula; the DB allows null|weight|time|distance only
+
+    // E1: block duplicate names BEFORE inserting. The program builder
+    // resolves exercises by lowercase name, so two same-named rows make
+    // program references ambiguous (the wrong row's video / metric config
+    // can win). Case-insensitive on purpose - the resolver lowercases too.
+    const newName = String(exerciseData.name || '').trim();
+    const { data: dup, error: dupErr } = await supabase
+      .from('exercises')
+      .select('id')
+      .ilike('exercise_name', newName)
+      .limit(1);
+    if (dupErr) return { status: 'Error', message: dupErr.message };
+    if (dup && dup.length > 0) {
+      return { status: 'Error', message: '"' + newName + '" already exists in the exercise library. Exercise names must be unique.' };
+    }
 
     // isPublic: true -> shared public library row (no owner, visible to
     // everyone via ex_select). Only the admin can request this; the DB
@@ -2168,9 +2183,22 @@ export const updateExerciseInLibrary = async (exerciseData) => {
     if (exerciseData.formula === 'yes' || exerciseData.formula === 'weight') metricType = 'weight';
     else if (exerciseData.formula === 'time') metricType = 'time';
     else if (exerciseData.formula === 'distance') metricType = 'distance';
-    else if (exerciseData.formula === 'reps_only') metricType = 'reps_only';
+    else if (exerciseData.formula === 'reps_only') metricType = null; // no formula; the DB allows null|weight|time|distance only
 
     const targetName = exerciseData.originalName || exerciseData.name;
+    // E1: renaming to a name that already exists would create the ambiguity
+    // the add-path guards against - block it the same way.
+    const newName = String(exerciseData.name || '').trim();
+    const { data: dup, error: dupErr } = await supabase
+      .from('exercises')
+      .select('id')
+      .ilike('exercise_name', newName)
+      .neq('exercise_name', targetName)
+      .limit(1);
+    if (dupErr) return { status: 'Error', message: dupErr.message };
+    if (dup && dup.length > 0) {
+      return { status: 'Error', message: '"' + newName + '" already exists in the exercise library. Exercise names must be unique.' };
+    }
     const { error } = await supabase.from('exercises')
       .update({
         exercise_name: exerciseData.name, // CHANGED
@@ -2188,6 +2216,25 @@ export const updateExerciseInLibrary = async (exerciseData) => {
 // DELETE EXERCISE FUNCTION (missing from your api.js — add this now)
 export const deleteExerciseFromLibrary = async (exerciseName) => {
   try {
+    // E2: the database correctly refuses to delete an exercise that programs
+    // or history still reference (FK restrict). Pre-check usage so the coach
+    // gets a readable reason instead of a raw foreign-key error.
+    const { data: exRows, error: exErr } = await supabase
+      .from('exercises').select('id').eq('exercise_name', exerciseName);
+    if (exErr) return { status: 'Error', message: exErr.message };
+    const ids = (exRows || []).map(r => r.id);
+    if (ids.length > 0) {
+      const [peRes, lbRes] = await Promise.all([
+        supabase.from('program_exercises').select('program_id').in('exercise_id', ids).limit(1),
+        supabase.from('logbook_entries').select('id').in('exercise_id', ids).limit(1)
+      ]);
+      if (peRes.data && peRes.data.length > 0) {
+        return { status: 'Error', message: 'This exercise is used by at least one program. Remove it from those programs first.' };
+      }
+      if (lbRes.data && lbRes.data.length > 0) {
+        return { status: 'Error', message: 'This exercise has logged training history, so it cannot be deleted.' };
+      }
+    }
     const { error } = await supabase.from('exercises').delete().eq('exercise_name', exerciseName);
     if (error) return { status: 'Error', message: error.message };
     return { status: 'Success' };
