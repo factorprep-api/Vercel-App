@@ -343,6 +343,21 @@ export default function AthleteSchedule() {
       auditNotePrefix = '[Injury/Incident] ';
     }
 
+    // S1 hardening: an exact completion of a proposal whose planned RPE is
+    // invalid (legacy rows predating the proposed_rpe 1-10 check) would write
+    // actual_rpe 0 and violate the session_logs check constraint. Direct the
+    // athlete to the modified flow instead of failing with a raw DB error.
+    if (!(finalMins >= 1) || !(finalRpe >= 1 && finalRpe <= 10)) {
+      if (auditMode === 'modified' || auditMode === 'injury') {
+        setSaving(false);
+        alert('Please enter your actual Minutes and RPE (RPE between 1 and 10).');
+        return;
+      }
+      setSaving(false);
+      setError('This session was planned without a valid RPE. Use the Modified option to enter your actual Minutes and RPE.');
+      return;
+    }
+
     const combinedNotes = auditNotePrefix ? `${auditNotePrefix}${notes || ''}`.trim() : notes;
 
       const payload = {

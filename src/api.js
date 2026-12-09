@@ -1138,8 +1138,19 @@ export const updateScheduleProposal = async (sessionId, fields) => {
       patch.proposed_rpe = parseInt(fields.proposedRpe) || 0;
     }
     if (patch.proposed_mins !== undefined || patch.proposed_rpe !== undefined) {
-      patch.proposed_load = (patch.proposed_mins !== undefined ? patch.proposed_mins : parseInt(fields.proposedMins) || 0)
-        * (patch.proposed_rpe !== undefined ? patch.proposed_rpe : parseInt(fields.proposedRpe) || 0);
+      // S2: a partial edit must not wipe the other factor - read the stored
+      // values and merge before recomputing proposed_load. The old code read
+      // the (absent) field as 0, so changing only minutes zeroed the load.
+      const { data: cur, error: curErr } = await supabase
+        .from('schedule_sessions')
+        .select('proposed_mins, proposed_rpe')
+        .eq('id', sessionId)
+        .maybeSingle();
+      if (curErr) return { status: 'Error', message: curErr.message };
+      if (!cur) return { status: 'Error', message: 'Session not found' };
+      const mins = patch.proposed_mins !== undefined ? patch.proposed_mins : (cur.proposed_mins ?? 0);
+      const rpe = patch.proposed_rpe !== undefined ? patch.proposed_rpe : (cur.proposed_rpe ?? 0);
+      patch.proposed_load = mins * rpe;
     }
     if (fields.notes !== undefined) patch.notes = fields.notes;
 
@@ -1250,14 +1261,25 @@ export const fetchAttachablePrograms = async () => {
       .order('name', { ascending: true });
     if (error) return { programs: [], error: error.message };
 
-    const seen = new Set();
-    const list = [];
+    // S3: prefer the coach's OWN row when the same program name exists from
+    // multiple owners - the name-ordered query previously picked whichever
+    // same-named row came back first (arbitrary).
+    const ownId = user ? user.id : null;
+    const byName = {};
     (data || []).forEach(p => {
       const name = String(p.name || '').trim();
-      if (!name || seen.has(name)) return;
-      if (p.privacy !== 'public' && p.owner_user_id !== (user ? user.id : null)) return;
-      seen.add(name);
-      list.push({ id: p.id, name, category: p.category || '', privacy: p.privacy || 'public' });
+      if (!name) return;
+      if (!byName[name]) byName[name] = [];
+      byName[name].push(p);
+    });
+    const list = [];
+    Object.keys(byName).sort().forEach(name => {
+      const matches = byName[name];
+      const own = matches.find(p => p.owner_user_id === ownId);
+      const pub = matches.find(p => p.privacy === 'public');
+      const chosen = own || pub || matches[0];
+      if (chosen.privacy !== 'public' && chosen.owner_user_id !== ownId) return;
+      list.push({ id: chosen.id, name, category: chosen.category || '', privacy: chosen.privacy || 'public' });
     });
     return { programs: list, error: null };
   } catch (err) { return { programs: [], error: err.message }; }
