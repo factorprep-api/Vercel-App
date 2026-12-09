@@ -1894,6 +1894,50 @@ const resolveProgramExercises = async (programRows) => {
   }
   return { exMap, missing };
 };
+// Shared insert pipe for program_exercises rows, used by both
+// saveFullProgram (brand-new program) and updateProgram (edit in place).
+// Throws on an unresolved exercise or an insert failure so the caller's
+// try/catch turns it into a loud, visible error — never a silent
+// half-saved program.
+const insertProgramExercises = async (progIds, programRows, exMap) => {
+  const peInserts = [];
+  for (const progId of progIds) {
+    let sortOrder = 0;
+    for (const r of programRows) {
+      const exName = (r[3] || '').trim();
+      if (!exName) continue;
+      const exId = exMap[exName.toLowerCase()];
+      // Every name was validated above, so exId must exist — an unknown id
+      // here is a code bug, not a data condition, so let it throw rather
+      // than silently skip the row (the old silent-drop behaviour).
+      if (!exId) throw new Error(`Exercise not found in library: ${exName}`);
+
+      let adv = {};
+      try { adv = typeof r[13] === 'string' ? JSON.parse(r[13]) : (r[13] || {}); } catch { /* ignore */ }
+
+      peInserts.push({
+        program_id: progId,
+        exercise_id: exId,
+        sort_order: sortOrder++,
+        sets: parseInt(r[4]) || null,
+        reps: r[5] || '',
+        intensity_pct: parseInt(r[6]) || null,
+        tempo: r[7] || '',
+        rest: r[8] || '',
+        phase: r[2] || 'Work Block',
+        advanced: adv,
+        notes: ''
+      });
+    }
+  }
+
+  if (peInserts.length > 0) {
+    const { error } = await supabase.from('program_exercises').insert(peInserts);
+    if (error) throw new Error(error.message);
+  }
+};
+
+
 
 export const saveFullProgram = async (programRows) => {
   try {
@@ -1927,39 +1971,7 @@ export const saveFullProgram = async (programRows) => {
 
     if (pErr) return { status: 'Error', message: pErr.message };
 
-    const peInserts = [];
-    let sortOrder = 0;
-    for (const r of programRows) {
-      const exName = (r[3] || '').trim();
-      if (!exName) continue;
-      const exId = exMap[exName.toLowerCase()];
-      // Every name was validated above, so exId must exist — an unknown id
-      // here is a code bug, not a data condition, so let it throw rather
-      // than silently skip the row (the old silent-drop behaviour).
-      if (!exId) throw new Error(`Exercise not found in library: ${exName}`);
-
-      let adv = {};
-      try { adv = typeof r[13] === 'string' ? JSON.parse(r[13]) : (r[13] || {}); } catch { /* ignore */ }
-
-      peInserts.push({
-        program_id: prog.id,
-        exercise_id: exId,
-        sort_order: sortOrder++,
-        sets: parseInt(r[4]) || null,
-        reps: r[5] || '',
-        intensity_pct: parseInt(r[6]) || null,
-        tempo: r[7] || '',
-        rest: r[8] || '',
-        phase: r[2] || 'Work Block',
-        advanced: adv,
-        notes: ''
-      });
-    }
-
-    if (peInserts.length > 0) {
-      const { error: peErr } = await supabase.from('program_exercises').insert(peInserts);
-      if (peErr) return { status: 'Error', message: peErr.message };
-    }
+    await insertProgramExercises([prog.id], programRows, exMap);
 
     return { status: 'Success' };
   } catch (err) {
@@ -2080,19 +2092,64 @@ export const fetchHelpVideos = async () => {
 
 export const updateProgram = async (oldName, programRows) => {
   try {
-    // Validate the new rows FIRST (all exercises resolve, nothing missing)
-    // before deleting the old program — a failed save must never leave the
-    // program deleted. The old order deleted first, so a mid-save failure
-    // destroyed the program the user was editing.
-    const { missing, error } = await resolveProgramExercises(programRows);
+    // 1. Validate the new rows FIRST (all exercises resolve, nothing
+    // missing) before touching the existing program — a failed save must
+    // never leave the program damaged. The old order mutated first, so a
+    // mid-save failure destroyed the program the user was editing.
+    const { exMap, missing, error } = await resolveProgramExercises(programRows);
     if (error) return { status: 'Error', message: `Could not load exercise library: ${error}` };
     if (missing.length > 0) {
       return { status: 'Error', message: `Exercise not found in library: ${[...new Set(missing)].join(', ')}` };
     }
-    const { error: delErr } = await supabase.from('programs').delete().eq('name', oldName);
-    if (delErr) return { status: 'Error', message: delErr.message };
-    return await saveFullProgram(programRows);
-  } catch { return { status: 'Error', message: 'Failed to update program' }; }
+
+    // 2. Locate the existing program row(s) by name. Their id is the
+    // anchor everything else references: assignments, logbook_entries
+    // .program_id and shop product links all point at programs(id). The
+    // old delete-then-reinsert approach swapped the id for a fresh one,
+    // and the assignments FK's ON DELETE CASCADE silently wiped every
+    // athlete's assignment — programs vanished from "My Programs" the
+    // moment a coach re-saved them under the same name. So the id MUST
+    // survive the edit.
+    const { data: progs, error: selErr } = await supabase
+      .from('programs')
+      .select('id, owner_user_id')
+      .eq('name', oldName);
+    if (selErr) return { status: 'Error', message: selErr.message };
+    if (!progs || progs.length === 0) return { status: 'Error', message: `Program not found: ${oldName}` };
+
+    // RLS prg_write only lets a coach touch programs they own; editing
+    // someone else's public program historically fell through to creating
+    // the coach's own copy, so keep that behaviour instead of erroring.
+    const { data: { user } } = await supabase.auth.getUser();
+    const ownedIds = (progs || [])
+      .filter(p => user && p.owner_user_id && p.owner_user_id === user.id)
+      .map(p => p.id);
+    if (ownedIds.length === 0) return await saveFullProgram(programRows);
+
+    // 3. Update the metadata IN PLACE. The name column is included so a
+    // rename edits the loaded program rather than leaving it stale.
+    const firstRow = programRows[0];
+    const { error: updErr } = await supabase.from('programs').update({
+      name: firstRow[0],
+      category: firstRow[1] || 'Gym Workout',
+      privacy: (firstRow[10] || 'PUBLIC').toLowerCase(),
+      notes: firstRow[9] || '',
+      media_url: firstRow[12] || ''
+    }).in('id', ownedIds);
+    if (updErr) return { status: 'Error', message: updErr.message };
+
+    // 4. Replace the exercise rows against the SAME program ids — only
+    // program_exercises is rebuilt; assignments and history are untouched.
+    const { error: delPeErr } = await supabase
+      .from('program_exercises')
+      .delete()
+      .in('program_id', ownedIds);
+    if (delPeErr) return { status: 'Error', message: delPeErr.message };
+
+    await insertProgramExercises(ownedIds, programRows, exMap);
+
+    return { status: 'Success' };
+  } catch (err) { return { status: 'Error', message: err.message }; }
 };
 
 // ==========================================
