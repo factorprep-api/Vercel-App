@@ -255,6 +255,8 @@ create table public.logbook_entries (
   exercise_id uuid not null references public.exercises(id),
   intensity_pct numeric,
   metric_value numeric,
+  metric_time_s numeric,
+  metric_dist_m numeric,
   reps int,
   deleted_at timestamptz,
   created_at timestamptz not null default now()

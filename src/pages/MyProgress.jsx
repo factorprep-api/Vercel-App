@@ -1615,9 +1615,11 @@ useEffect(() => {
                                         }
                                       }
 
-                                      const weightVal = (set.wt === null || set.wt === undefined || String(set.wt).trim() === '') ? '0' : String(set.wt);
-                                      const timeVal = classified.find(c => c.type === 'time')?.value || '—';
-                                      const distanceVal = classified.find(c => c.type === 'distance')?.value || '—';
+                                      const weightVal = (set.wt === null || set.wt === undefined || String(set.wt).trim() === '') ? '—' : String(set.wt);
+                                      // Real stored actuals first (v1.14.0),
+                                      // then the legacy reps-string parse.
+                                      const timeVal = set.timeS != null ? `${set.timeS} s` : (classified.find(c => c.type === 'time')?.value || '—');
+                                      const distanceVal = set.distM != null ? `${set.distM} m` : (classified.find(c => c.type === 'distance')?.value || '—');
                                       const repsVal = classified.find(c => c.type === 'reps' && c.label === 'Reps')?.value || '—';
 
                                       // Label for the value field edit button, based on metric type
@@ -1783,9 +1785,9 @@ useEffect(() => {
                             </div>
                             <div>
                               <div className="mp-hist-weight">
-                                {item.wt} <span className="mp-max-unit">kg</span>
+                                {item.wt != null ? `${item.wt} kg` : '—'}
                               </div>
-                              <div className="mp-hist-reps">x {item.reps} reps</div>
+                              <div className="mp-hist-reps">{item.reps != null ? `x ${item.reps} reps` : '—'}</div>
                             </div>
                           </div>
                         ))

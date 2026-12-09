@@ -1348,7 +1348,9 @@ export const fetchLogbookByAthlete = async (athleteName) => {
     if (!athleteId) return { status: "Success", count: 0, data: [] };
     const { data, error } = await supabase
       .from('logbook_entries')
-      .select('created_at, intensity_pct, metric_value, reps, exercises(exercise_name), programs(name)') // CHANGED
+      // select * so the read works whether or not the v1.14.0 metric
+      // columns have been added yet (missing keys map to null).
+      .select('*, exercises(exercise_name), programs(name)') // CHANGED
       .eq('athlete_id', athleteId)
       .is('deleted_at', null)
       .order('created_at', { ascending: false });
@@ -1357,9 +1359,13 @@ export const fetchLogbookByAthlete = async (athleteName) => {
       date: r.created_at,
       prog: r.programs ? r.programs.name : '',
       ex: r.exercises ? r.exercises.exercise_name : '', // CHANGED
-      intensity: r.intensity_pct ?? 0,
-      wt: r.metric_value ?? 0,
-      reps: r.reps ?? 0
+      // Nulls are preserved so the UI can show an em dash for a value that
+      // was never captured - zeros must mean a genuine zero.
+      intensity: r.intensity_pct ?? null,
+      wt: r.metric_value ?? null,
+      reps: r.reps ?? null,
+      timeS: r.metric_time_s ?? null,
+      distM: r.metric_dist_m ?? null
     }));
     return { status: "Success", count: rows.length, data: rows };
   } catch { return { status: "Error", data: [] }; }
@@ -1737,12 +1743,15 @@ export const saveSession = async (payload) => {
       const { data: allPrograms } = await supabase.from('programs').select('id, name');
       
       const logbookInserts = [];
+      const unmatchedExercises = [];
       
       for (const set of payload.sets) {
         const exRow = allExercises.find(e => e.exercise_name.toLowerCase() === (set.exercise || '').toLowerCase()); // CHANGED
         const progRow = allPrograms.find(p => p.name.toLowerCase() === (set.program || '').toLowerCase());
         
-        if (!exRow) continue;
+        // Never silently drop an exercise: track it so the caller can
+        // tell the athlete and coach exactly what failed to resolve.
+        if (!exRow) { unmatchedExercises.push(set.exercise); continue; }
         
         logbookInserts.push({
           athlete_id: athleteId,
@@ -1750,14 +1759,32 @@ export const saveSession = async (payload) => {
           program_id: progRow ? progRow.id : null,
           exercise_id: exRow.id,
           intensity_pct: parseInt(set.intensity) || null,
+          // metric_value is weight only: a set with no weight logs NULL (shown
+          // as an em dash), never a fabricated 0. Time and distance actuals
+          // land in their own columns - athlete value first, prescribed
+          // target as fallback (already resolved by the caller).
           metric_value: parseFloat(set.weight) || null,
-          reps: parseInt(set.reps) || null
+          reps: parseInt(set.reps) || null,
+          metric_time_s: parseFloat(set.time) || null,
+          metric_dist_m: parseFloat(set.dist) || null
         });
       }
 
       if (logbookInserts.length > 0) {
-        const { error: lbErr } = await supabase.from('logbook_entries').insert(logbookInserts);
+        let lbErr = null;
+        { const { error } = await supabase.from('logbook_entries').insert(logbookInserts); lbErr = error; }
+        // Deployment-order safety: if the metric_time_s / metric_dist_m
+        // columns have not been added yet (logbook_metric_types_v1.14.0.sql),
+        // retry the insert without them rather than failing the whole save.
+        if (lbErr && /metric_time_s|metric_dist_m/.test(lbErr.message)) {
+          const retryRows = logbookInserts.map(({ metric_time_s, metric_dist_m, ...rest }) => rest);
+          const { error } = await supabase.from('logbook_entries').insert(retryRows);
+          lbErr = error;
+        }
         if (lbErr) return { status: 'Error', message: lbErr.message };
+      }
+      if (unmatchedExercises.length > 0) {
+        return { status: 'Success', warnings: ['Not found in the exercise library: ' + [...new Set(unmatchedExercises)].join(', ')] };
       }
 
       // === 1RM AUTO-CAPTURE (Epley, direction A) ===

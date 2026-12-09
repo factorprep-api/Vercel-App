@@ -56,10 +56,12 @@ function findCoreMatch(exercise) {
 }
 
 function calcSetVolume(entry, maxesByAthlete = {}) {
-  const sets = parseInt(entry.sets) || 0;
+  // Each logbook row IS one set (the row-per-set write), so default to 1.
+  // Entries from fetchLogbookByAthlete carry wt (weight) and no sets field.
+  const sets = parseInt(entry.sets) || 1;
   const reps = parseInt(entry.reps) || 0;
   const pct = parseFloat(entry.percentIntensity || entry.intensity || 0) / 100;
-  let weightPerRep = parseFloat(entry.weight) || 0;
+  let weightPerRep = parseFloat(entry.weight ?? entry.wt) || 0;
   
   if (!weightPerRep && pct) {
     const exercise = entry.exercise || '';

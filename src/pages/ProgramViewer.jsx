@@ -665,7 +665,12 @@ export default function ProgramViewer() {
         if (hasValue(tm)) finalReps.push(`${tm}`);
         if (hasValue(dst)) finalReps.push(`${dst}`);
         const repsString = finalReps.join(' | ');
-        setsToLog.push({ exercise: group.name, weight: wtNum, reps: repsString, intensity: String(set.intensity || '').trim() });
+        // Separate parsed actuals for the logbook metric columns - the joined
+        // reps string is for display only. tm/dst already resolve in priority
+        // order (athlete input, then prescribed target, then calculated).
+        const timeNum = tm ? (parseFloat(tm) || null) : null;
+        const distNum = dst ? (parseFloat(dst) || null) : null;
+        setsToLog.push({ exercise: group.name, weight: wtNum, reps: repsString, intensity: String(set.intensity || '').trim(), time: timeNum, dist: distNum });
       });
     });
     if (!setsToLog.length) { alert('Nothing to save.'); return; }
@@ -699,6 +704,9 @@ export default function ProgramViewer() {
     try {
       const res = await saveSession(payload);
       if (res.status === 'Success') {
+        if (res.warnings && res.warnings.length > 0) {
+          alert('Session saved, but some exercises could not be logged: ' + res.warnings.join('; '));
+        }
         setSaveSuccess(true);
         setShowSrpeModal(false);
         setTimeout(() => navigate(linkedSessionId ? '/athlete-schedule' : '/athlete-hub'), 2000);
