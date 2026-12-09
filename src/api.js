@@ -1296,12 +1296,27 @@ const MED_SHEET_HEADER = ['Date Logged','Email','Athlete','Body Part','Pain Leve
 
 export const fetchMedicalLogs = async () => {
   try {
-    const { data, error } = await supabase
-      .from('medical_entries')
-      .select('date_logged, body_part, pain_level, mechanism, training_status, notes, is_resolved, date_resolved, injury_grade, logged_by, athletes!medical_entries_athlete_id_fkey(name), logger:athletes!medical_entries_logged_by_fkey(name)')
-      .is('deleted_at', null)
-      .order('date_logged', { ascending: true });
-    if (error) return { data: [] };
+    // Paginate past the 1000-row PostgREST cap (same pattern as
+    // fetchPrograms/fetchLibrary) - medical history grows unboundedly and
+    // a silent truncation would hide older entries from the athlete and
+    // their medical staff.
+    const PAGE_SIZE = 1000;
+    const all = [];
+    let from = 0;
+    let page;
+    do {
+      const { data, error } = await supabase
+        .from('medical_entries')
+        .select('date_logged, body_part, pain_level, mechanism, training_status, notes, is_resolved, date_resolved, injury_grade, logged_by, athletes!medical_entries_athlete_id_fkey(name), logger:athletes!medical_entries_logged_by_fkey(name)')
+        .is('deleted_at', null)
+        .order('date_logged', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) return { data: [] };
+      page = data || [];
+      all.push(...page);
+      from += PAGE_SIZE;
+    } while (page.length === PAGE_SIZE);
+    const data = all;
     const rows = (data || []).map(m => {
       const athleteName = m.athletes ? m.athletes.name : '';
       const loggedByName = m.logger ? m.logger.name : '';
