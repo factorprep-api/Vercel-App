@@ -511,7 +511,10 @@ export default function CoachResults() {
       if (!weekMap[wk]) weekMap[wk] = { week: wk };
       const coreKey = findCoreMatch(e.exercise);
       if (coreKey) {
-        const sets = parseInt(e.sets) || 0; const reps = parseInt(e.reps) || 0; const pct = parseFloat(e.percentIntensity || e.intensity || 0) / 100;
+        // Each logbook row IS one set (the row-per-set write) - the sets
+        // field does not exist on these entries, so default to 1 or the
+        // estimated 1RM progression chart never computes.
+        const sets = parseInt(e.sets) || 1; const reps = parseInt(e.reps) || 0; const pct = parseFloat(e.percentIntensity || e.intensity || 0) / 100;
         if (sets && reps && pct) {
           const weightPerRep = parseFloat(e.weight) || (pct * (maxesByAthlete[e.name]?.[coreKey] || 0));
           if (weightPerRep) {
@@ -541,7 +544,7 @@ export default function CoachResults() {
 
   function exportCSV() {
     const headers = ['Athlete', 'Date', 'Exercise', 'Sets', 'Reps', '% Intensity', 'Tempo', 'Rest', 'Weight(kg)', 'Set Volume(kg)'];
-    const rows = filteredLogbook.map((e) => [ e.name || '', e.date || '', e.exercise || '', e.sets || '', e.reps || '', e.percentIntensity || e.intensity || '', e.tempo || '', e.rest || '', e.weight || '', Math.round(calcSetVolume(e, maxesByAthlete)) ]);
+    const rows = filteredLogbook.map((e) => [ e.name || '', e.date || '', e.exercise || '', e.sets || 1, e.reps || '', e.percentIntensity || e.intensity || '', e.tempo || '', e.rest || '', e.weight || '', Math.round(calcSetVolume(e, maxesByAthlete)) ]);
     const csv = [headers, ...rows].map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
