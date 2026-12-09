@@ -3,12 +3,18 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Save, Heart, Moon, Utensils, Smile, HandMetal, CheckCircle, Droplet, ChevronDown, ChevronUp, Trash2, Info } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import HelpButton from '../components/HelpButton';
-import { saveWellnessLog, saveCycleLog, fetchCycleLogs, deleteCycleLog } from '../api';
+import { saveWellnessLog, saveCycleLog, fetchCycleLogs, deleteCycleLog, fetchAthleteBodyData } from '../api';
 import { getCycleContext, PHASE_STATUS, ymd } from '../utils/cycleMath';
 
 export default function AthleteWellness() {
   const { userEmail, athleteName } = useAuth();
   const navigate = useNavigate();
+
+  // v1.14: sex comes from the body profile on the athletes row (the same
+  // source the nutrition energy-needs calculation uses). Cycle tracking is
+  // hidden for recorded males; female or unknown keeps it visible so nobody
+  // is locked out before they have filled in their profile.
+  const [athleteSex, setAthleteSex] = useState(null);
 
   // The 5 Metrics
   const [grip, setGrip] = useState('');
@@ -40,6 +46,15 @@ export default function AthleteWellness() {
   };
 
   useEffect(() => { if (userEmail) loadCycleLogs(); }, [userEmail]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!athleteName) return;
+    fetchAthleteBodyData(athleteName)
+      .then(res => { if (alive && res && res.status === 'Success') setAthleteSex(res.sex ?? null); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [athleteName]);
 
   const cycleCtx = getCycleContext(cycleLogs.map(c => ({ entryKind: c.kind, entryDate: c.date })));
   const cycleStatusInfo = cycleCtx ? PHASE_STATUS[cycleCtx.status] : null;
@@ -235,7 +250,10 @@ export default function AthleteWellness() {
         <div className="aw-slider-labels"><span>0 (Poor)</span><span>10 (Perfect)</span></div>
       </div>
 
-      {/* ---- CYCLE TRACKING (v1.6.0) — collapsed & discreet by default ---- */}
+      {/* ---- CYCLE TRACKING (v1.6.0) — collapsed & discreet by default.
+           Hidden for athletes recorded as male (sex from the body profile).
+           Shown for female and unknown so nobody is locked out. ---- */}
+      {athleteSex !== 'male' && (
       <div className="aw-card" style={{ padding: '14px 20px' }}>
         <div className="aw-card-header" onClick={() => setCycleOpen(!cycleOpen)} style={{ marginBottom: 0, cursor: 'pointer' }}>
           <h3 className="aw-card-title" style={{ fontSize: 14 }}><Droplet size={18} color="#8b5cf6" /> Cycle tracking</h3>
@@ -351,6 +369,7 @@ export default function AthleteWellness() {
           </div>
         )}
       </div>
+      )}
 
       <button className="aw-save-btn" onClick={handleSave} disabled={saving}>
         <Save size={20} /> {saving ? 'SAVING...' : 'SAVE LOG'}

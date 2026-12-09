@@ -259,6 +259,9 @@ useEffect(() => {
 
   const cycleCtx = getCycleContext(cycleLogs.map(c => ({ entryKind: c.kind, entryDate: c.date })));
   const cycleStatusInfo = cycleCtx ? PHASE_STATUS[cycleCtx.status] : null;
+  // v1.14: males (sex from the body profile) do not see cycle UI anywhere —
+  // the pill, stat cards and hormone curve are female-only features.
+  const cycleHidden = bodyData?.sex === 'male';
   // v1.12.0: phase shading behind the athlete's chart, using the shared
   // PHASE_BAND_COLORS so every screen speaks the same color language
   // (yellow = menstrual, green = follicular/ovulatory, amber = luteal).
@@ -1148,7 +1151,7 @@ useEffect(() => {
                       </button>
                     );
                   })}
-                  {cycleCtx && (
+                  {!cycleHidden && cycleCtx && (
                     <button
                       onClick={handleCyclePill}
                       style={{
@@ -1194,7 +1197,7 @@ useEffect(() => {
                   </div>
                 </div>
                 )}
-                {wellnessView === 'cycle' && cycleCtx && (
+                {wellnessView === 'cycle' && !cycleHidden && cycleCtx && (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '12px', marginBottom: '16px' }}>
                   <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
                     <p style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', margin: 0, textTransform: 'uppercase' }}>Cycle Day</p>
@@ -1330,7 +1333,7 @@ useEffect(() => {
                           </LineChart>
                         </ResponsiveContainer>
                       </div>
-                      {cycleCtx && (
+                      {!cycleHidden && cycleCtx && (
                         <div style={{ marginTop: '14px' }}>
                           {cycleChartBlock}
                         </div>
@@ -1351,7 +1354,7 @@ useEffect(() => {
                     </div>
                   ))}
 
-                  {wellnessView === 'cycle' && (cycleCtx ? cycleChartBlock : null)}
+                  {wellnessView === 'cycle' && !cycleHidden && (cycleCtx ? cycleChartBlock : null)}
                 </div>
 
                 {/* 7-Day Log Summary Table */}
