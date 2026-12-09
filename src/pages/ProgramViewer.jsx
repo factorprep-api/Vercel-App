@@ -407,6 +407,21 @@ export default function ProgramViewer() {
     return assignedStr.split(',').map(s => s.trim()).filter(Boolean);
   }, [athletesData, athleteRowIndex]);
 
+  // v1.14.2: the program UUIDs behind the assigned names — used to pick the
+  // right copy when the same program name exists from multiple owners.
+  const assignedProgramIds = useMemo(() => {
+    if (athleteRowIndex === null || !athletesData.length) return [];
+    const headers = athletesData[0] || [];
+    let idColIndex = -1;
+    for (let c = 0; c < headers.length; c++) {
+      if (String(headers[c] || '').trim().toLowerCase() === 'program ids') { idColIndex = c; break; }
+    }
+    if (idColIndex === -1) return [];
+    const idStr = String((athletesData[athleteRowIndex] || [])[idColIndex] || '').trim();
+    if (!idStr) return [];
+    return idStr.split(',').map(s => s.trim()).filter(Boolean);
+  }, [athletesData, athleteRowIndex]);
+
   const publicPrograms = useMemo(() => {
     if (!programData.length) return [];
     const map = {};
@@ -452,6 +467,13 @@ export default function ProgramViewer() {
   const workoutGroups = useMemo(() => {
     if (!selectedProgram || !programData.length) return [];
     let rows = programData.slice(1).filter(r => String(r[0] || '').trim() === selectedProgram);
+    // v1.14.2: same-named programs from multiple owners — keep only the copy
+    // actually assigned to this athlete (matched by id). Falls back to the
+    // name match when no id data exists (legacy caches, unassigned viewing).
+    if (rows.length > 1 && assignedProgramIds.length > 0) {
+      const assignedRows = rows.filter(r => assignedProgramIds.includes(String(r[14] || '')));
+      if (assignedRows.length > 0) rows = assignedRows;
+    }
     if (!rows.length) return [];
     const groups = [];
     let currentGroup = null;
@@ -493,7 +515,7 @@ export default function ProgramViewer() {
       }
     });
     return groups;
-  }, [selectedProgram, programData, libraryData]);
+  }, [selectedProgram, programData, libraryData, assignedProgramIds]);
 
   useEffect(() => {
     if (!athleteName || !workoutGroups.length || !libraryData.length) return;

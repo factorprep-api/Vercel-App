@@ -15,7 +15,9 @@ export const fetchAthletes = async () => {
 
     if (aErr) return { athletes: [], error: aErr.message };
 
-    const ATHLETE_SHEET_HEADER = ['Name', 'Role', 'PrimaryClub', 'CoachName', 'C4', 'C5', 'C6', 'C7', 'C8', 'Email', 'C10', 'Active Pods', 'Program Assignment'];
+    // row[13] carries the matching assignment program UUIDs (v1.14.2) so
+    // the viewer can match by id when same-named programs exist.
+    const ATHLETE_SHEET_HEADER = ['Name', 'Role', 'PrimaryClub', 'CoachName', 'C4', 'C5', 'C6', 'C7', 'C8', 'Email', 'C10', 'Active Pods', 'Program Assignment', 'Program IDs'];
 
     const coachEmailByUserId = {};
     (athletesData || []).forEach(a => {
@@ -23,7 +25,7 @@ export const fetchAthletes = async () => {
     });
 
     const rows = (athletesData || []).map(a => {
-      const row = Array(13).fill('');
+      const row = Array(14).fill('');
       row[0] = a.name || '';
       row[1] = a.role || '';
       row[2] = a.primary_club_id || '';
@@ -42,11 +44,11 @@ export const fetchAthletes = async () => {
         row[11] = '';
       }
       if (a.assignments && a.assignments.length > 0) {
-        row[12] = a.assignments
+        const activeAsg = a.assignments
           .filter(asg => asg.status === 'active' && asg.programs
-            && (!asg.expires_at || new Date(asg.expires_at).getTime() > Date.now()))
-          .map(asg => asg.programs.name)
-          .join(', ');
+            && (!asg.expires_at || new Date(asg.expires_at).getTime() > Date.now()));
+        row[12] = activeAsg.map(asg => asg.programs.name).join(', ');
+        row[13] = activeAsg.map(asg => asg.program_id).join(', ');
       }
       return row;
     });
@@ -94,7 +96,9 @@ export const fetchPrograms = async () => {
       from += PAGE_SIZE;
     } while (page.length === PAGE_SIZE);
 
-    const PROGRAM_HEADER = ['Program Name', 'Category', 'Phase', 'Exercise Name', 'Sets', 'Reps', 'Intensity', 'Tempo', 'Rest Time', 'Notes', 'PrivacyLevel', 'OwnerEmail', 'MediaUrl', 'Advanced'];
+    // row[14] carries the program UUID (v1.14.2) so the viewer can match
+    // assignments by id when same-named programs exist across owners.
+    const PROGRAM_HEADER = ['Program Name', 'Category', 'Phase', 'Exercise Name', 'Sets', 'Reps', 'Intensity', 'Tempo', 'Rest Time', 'Notes', 'PrivacyLevel', 'OwnerEmail', 'MediaUrl', 'Advanced', 'ProgramId'];
 
     const rows = [PROGRAM_HEADER];
     for (const prog of allPrograms) {
@@ -104,19 +108,20 @@ export const fetchPrograms = async () => {
       const notes = prog.notes || '';
       
       if (!prog.program_exercises || prog.program_exercises.length === 0) {
-         const row = Array(14).fill('');
+         const row = Array(15).fill('');
          row[0] = prog.name;
          row[1] = prog.category || '';
          row[9] = notes;
          row[10] = privacy;
          row[11] = ownerEmail;
          row[12] = media;
+         row[14] = prog.id;
          rows.push(row);
          continue;
       }
       
       for (const pe of prog.program_exercises) {
-         const row = Array(14).fill('');
+         const row = Array(15).fill('');
          row[0] = prog.name;
          row[1] = prog.category || '';
          row[2] = pe.phase || '';
@@ -130,6 +135,7 @@ export const fetchPrograms = async () => {
          row[10] = privacy;
          row[11] = ownerEmail;
          row[12] = media;
+         row[14] = prog.id;
          row[13] = typeof pe.advanced === 'object' ? JSON.stringify(pe.advanced) : (pe.advanced || '{}');
          rows.push(row);
       }
@@ -1648,14 +1654,16 @@ export const getAthleteByEmail = async (email) => {
         if (p && p.length > 0) pods = p.join(', ');
       }
 
-      // Real program assignment from assignments relation
+      // Real program assignment from assignments relation (names for
+      // display + ids for unambiguous matching, v1.14.2)
       let programAssignment = '';
+      let programIds = '';
       if (a.assignments && a.assignments.length > 0) {
-        programAssignment = a.assignments
+        const activeAsg = a.assignments
           .filter(asg => asg.status === 'active' && asg.programs
-            && (!asg.expires_at || new Date(asg.expires_at).getTime() > Date.now()))
-          .map(asg => asg.programs.name)
-          .join(', ');
+            && (!asg.expires_at || new Date(asg.expires_at).getTime() > Date.now()));
+        programAssignment = activeAsg.map(asg => asg.programs.name).join(', ');
+        programIds = activeAsg.map(asg => asg.program_id).join(', ');
       }
 
       return {
@@ -1664,8 +1672,8 @@ export const getAthleteByEmail = async (email) => {
         athleteName: a.name,
         role,
         coachEmail,
-        headers: ['Name', 'Role', 'PrimaryClub', 'CoachName', 'C4', 'C5', 'C6', 'C7', 'C8', 'Email', 'C10', 'Active Pods', 'Program Assignment'],
-        rowData: [a.name, role, '', coachEmail, '', '', '', '', '', a.email, '', pods, programAssignment]
+        headers: ['Name', 'Role', 'PrimaryClub', 'CoachName', 'C4', 'C5', 'C6', 'C7', 'C8', 'Email', 'C10', 'Active Pods', 'Program Assignment', 'Program IDs'],
+        rowData: [a.name, role, '', coachEmail, '', '', '', '', '', a.email, '', pods, programAssignment, programIds]
       };
     }
 
@@ -1855,34 +1863,6 @@ export const deleteProgram = async (programName) => {
   } catch (err) { return { status: 'Error', message: err.message }; }
 };
 
-export const updateAssignment = async (athleteName, assignment) => {
-  try {
-    const { data: ath } = await supabase.from('athletes').select('id').eq('name', athleteName).single();
-    if (!ath) return { status: 'Error', message: 'Athlete not found' };
-
-    await supabase.from('assignments').update({ status: 'archived' }).eq('athlete_id', ath.id);
-
-    if (!assignment) return { status: 'Success' };
-
-    const progNames = assignment.split(',').map(s => s.trim()).filter(Boolean);
-    const { data: progs } = await supabase.from('programs').select('id, name').in('name', progNames);
-    if (!progs) return { status: 'Error', message: 'Programs not found' };
-
-    const { data: { user } } = await supabase.auth.getUser();
-
-    const inserts = progs.map(p => ({
-      athlete_id: ath.id,
-      program_id: p.id,
-      assigned_by: user ? user.id : null,
-      status: 'active'
-    }));
-
-    if (inserts.length > 0) {
-      await supabase.from('assignments').insert(inserts);
-    }
-    return { status: 'Success' };
-  } catch (err) { return { status: 'Error', message: err.message }; }
-};
 
 // PostgREST caps each request at 1000 rows regardless of the range requested,
 // so paginate until a page comes back short — the same pattern fetchLibrary
@@ -1966,8 +1946,6 @@ const insertProgramExercises = async (progIds, programRows, exMap) => {
     if (error) throw new Error(error.message);
   }
 };
-
-
 
 // Builds the jsonb exercise payload shared by the atomic save RPCs
 // (program_atomic_save_v1.14.1.sql). Corrupt advanced JSON degrades to an
@@ -2101,9 +2079,22 @@ export const assignProgramBulk = async (athleteRows, programAssignment) => {
       if (!programIds.includes(chosen.id)) programIds.push(chosen.id);
     }
 
+    // v1.14.2: skip pairs that are already actively assigned - assigning the
+    // same program twice no longer creates duplicate active rows.
+    let existingPairs = new Set();
+    if (athleteIds.length > 0 && programIds.length > 0) {
+      const { data: activeRows } = await supabase.from('assignments')
+        .select('athlete_id, program_id')
+        .eq('status', 'active')
+        .in('athlete_id', athleteIds)
+        .in('program_id', programIds);
+      existingPairs = new Set((activeRows || []).map(r => r.athlete_id + '|' + r.program_id));
+    }
+
     const inserts = [];
     for (const athId of athleteIds) {
       for (const progId of programIds) {
+        if (existingPairs.has(athId + '|' + progId)) continue;
         inserts.push({
           athlete_id: athId,
           program_id: progId,
@@ -3331,7 +3322,7 @@ const api = {
   fetchWellnessLogs, saveScheduleSession, deleteScheduleSession, fetchSchedule, saveMedicalLog, 
   fetchMedicalLogs, fetchLogbookByAthlete, getLogbookByAthlete, getLatestMaxes, 
   getLastLoggedWeight, createAthlete, getAthleteByEmail, saveSession, 
-  fetchExerciseLibrary, deleteProgram, updateAssignment, saveFullProgram, 
+  fetchExerciseLibrary, deleteProgram, saveFullProgram, 
   assignProgramBulk, assignProgramToAthletes, addExerciseToLibrary, 
   deleteExerciseFromLibrary, updateExerciseInLibrary, fetchHelpVideos, 
   updateProgram, updateLogbookEntry, fetchAuditLog, getMediaType, 
