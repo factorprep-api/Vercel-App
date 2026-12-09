@@ -999,7 +999,8 @@ useEffect(() => {
   async function handleEditSubmit() {
     if (!editingSet || !selectedSession) return;
 
-    const trimmedValue = String(editValueInput).trim() === '' ? '0' : String(editValueInput).trim();
+    // Blank input clears the stored value (null) instead of writing a fake 0.
+    const trimmedValue = String(editValueInput).trim();
     if (trimmedValue === String(editingSet.currentValue ?? '')) {
       setEditMessage('Value unchanged — nothing to update.');
       return;
@@ -1033,8 +1034,8 @@ useEffect(() => {
             normalizeString(item.ex) === normalizeString(editingSet.exerciseName)) {
           matchCount++;
           if (matchCount === editingSet.setNumber) {
-            if (editingSet.field === 'weight') item.wt = trimmedValue;
-            if (editingSet.field === 'reps') item.reps = trimmedValue;
+            if (editingSet.field === 'weight') item.wt = trimmedValue === '' ? null : trimmedValue;
+            if (editingSet.field === 'reps') item.reps = trimmedValue === '' ? null : trimmedValue;
             break;
           }
         }

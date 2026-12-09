@@ -1738,6 +1738,7 @@ export const saveSession = async (payload) => {
     const { error: sErr } = await supabase.from('session_logs').insert(sessionRow).select('id').single();
     if (sErr) return { status: 'Error', message: sErr.message };
 
+    let saveWarnings = null;
     if (payload.sets && payload.sets.length > 0) {
       const { data: allExercises } = await supabase.from('exercises').select('id, exercise_name'); // CHANGED
       const { data: allPrograms } = await supabase.from('programs').select('id, name');
@@ -1783,8 +1784,10 @@ export const saveSession = async (payload) => {
         }
         if (lbErr) return { status: 'Error', message: lbErr.message };
       }
+      // Non-fatal: unmatched exercises surface as a warning without skipping
+      // the rest of the save - the 1RM auto-capture below still runs.
       if (unmatchedExercises.length > 0) {
-        return { status: 'Success', warnings: ['Not found in the exercise library: ' + [...new Set(unmatchedExercises)].join(', ')] };
+        saveWarnings = ['Not found in the exercise library: ' + [...new Set(unmatchedExercises)].join(', ')];
       }
 
       // === 1RM AUTO-CAPTURE (Epley, direction A) ===
@@ -1823,7 +1826,7 @@ export const saveSession = async (payload) => {
       } catch (maxErr) { console.warn('1RM auto-capture skipped:', maxErr); }
     }
 
-    return { status: 'Success' };
+    return saveWarnings ? { status: 'Success', warnings: saveWarnings } : { status: 'Success' };
   } catch (err) { return { status: 'Error', message: err.message }; }
 };
 

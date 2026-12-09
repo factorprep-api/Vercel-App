@@ -126,8 +126,12 @@ function calculateTargetLoad(libraryData, athleteMaxes, lastWeights, exerciseNam
   let metricType = calcType;
   if (calcType === 'time') {
     const lastEntry = lastWeights[normalizeString(exerciseName)];
-    if (lastEntry && lastEntry.repsString) {
-      let prevSeconds = parseTimeToSeconds(lastEntry.repsString);
+    if (lastEntry) {
+      // Real stored seconds first (metric_time_s, v1.14.0). The legacy
+      // reps-string parse only applies to rows logged before the column
+      // existed - it parsed the integer REPS COUNT as seconds, producing
+      // garbage targets for time exercises.
+      let prevSeconds = lastEntry.timeS != null ? Number(lastEntry.timeS) : parseTimeToSeconds(lastEntry.repsString);
       if (prevSeconds > 0) {
         const targetSeconds = prevSeconds / intensityDecimal;
         targetText = formatSecondsToTime(targetSeconds);
@@ -137,11 +141,19 @@ function calculateTargetLoad(libraryData, athleteMaxes, lastWeights, exerciseNam
     }
   } else if (calcType === 'distance') {
     const lastEntry = lastWeights[normalizeString(exerciseName)];
-    if (lastEntry && lastEntry.repsString) {
-      let prevDist = parseDistance(lastEntry.repsString);
+    if (lastEntry) {
+      // Real stored metres first (metric_dist_m, v1.14.0); the legacy
+      // reps-string parse only applies to rows logged before the column
+      // existed. Metres >= 1000 display as km, scaled consistently.
+      let distM = lastEntry.distM != null ? Number(lastEntry.distM) : null;
+      let prevDist = distM != null
+        ? { val: distM, unit: distM >= 1000 ? 'km' : 'm' }
+        : parseDistance(lastEntry.repsString);
       if (prevDist.val > 0) {
-        const targetDist = prevDist.val * intensityDecimal;
-        targetText = (Math.round(targetDist * 10) / 10) + prevDist.unit;
+        const displayUnit = prevDist.unit === 'km' ? 'km' : 'm';
+        const valInUnit = displayUnit === 'km' ? prevDist.val / 1000 : prevDist.val;
+        const targetDist = valInUnit * intensityDecimal;
+        targetText = (Math.round(targetDist * 10) / 10) + displayUnit;
         targetVal = targetText;
         source = 'history';
       }
@@ -504,13 +516,13 @@ export default function ProgramViewer() {
             const normEx = normalizeString(entry.ex);
             if (!normEx) return;
             if (!logbookByExercise[normEx]) logbookByExercise[normEx] = [];
-            logbookByExercise[normEx].push({ wt: entry.wt || 0, reps: entry.reps, intensity: entry.intensity, date: entry.date });
+            logbookByExercise[normEx].push({ wt: entry.wt || 0, reps: entry.reps, intensity: entry.intensity, date: entry.date, timeS: entry.timeS, distM: entry.distM });
           });
           const uniqueExercises = [...new Set(workoutGroups.map(g => g.name))];
           uniqueExercises.forEach(exName => {
             const normEx = normalizeString(exName);
             const found = logData.find(entry => normalizeString(entry.ex) === normEx);
-            if (found) { lastWeights[normEx] = { weight: found.wt || 0, repsString: String(found.reps || '') }; }
+            if (found) { lastWeights[normEx] = { weight: found.wt || 0, repsString: String(found.reps || ''), timeS: found.timeS, distM: found.distM }; }
           });
         }
       } catch {}
@@ -668,8 +680,13 @@ export default function ProgramViewer() {
         // Separate parsed actuals for the logbook metric columns - the joined
         // reps string is for display only. tm/dst already resolve in priority
         // order (athlete input, then prescribed target, then calculated).
-        const timeNum = tm ? (parseFloat(tm) || null) : null;
-        const distNum = dst ? (parseFloat(dst) || null) : null;
+        // Time is stored in SECONDS; distance in METRES (km normalized) so
+        // recall is unit-safe regardless of how it was entered.
+        const timeNum = tm ? (parseTimeToSeconds(tm) || null) : null;
+        const distParsed = dst ? parseDistance(dst) : null;
+        const distNum = (distParsed && distParsed.val > 0)
+          ? distParsed.val * (distParsed.unit === 'km' ? 1000 : 1)
+          : null;
         setsToLog.push({ exercise: group.name, weight: wtNum, reps: repsString, intensity: String(set.intensity || '').trim(), time: timeNum, dist: distNum });
       });
     });
