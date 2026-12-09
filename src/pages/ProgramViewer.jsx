@@ -1017,8 +1017,13 @@ export default function ProgramViewer() {
         .pv-input-calc::placeholder { color: #94a3b8; font-weight: 500; }
         .uni-dot { display: inline-flex; align-items: center; justify-content: center; background-color: #4f46e5; color: white; font-weight: 800; font-size: 10px; width: 20px; height: 20px; border-radius: 50%; margin-left: 8px; vertical-align: middle; }
         .superset-bracket { position: absolute; left: -4px; top: -8px; bottom: -8px; width: 8px; border-left: 3px solid #008ed3; border-top: 3px solid #008ed3; border-bottom: 3px solid #008ed3; border-radius: 4px 0 0 4px; }
-        .pv-floating-fab { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); padding: 8px 16px; border-radius: 99px; display: flex; align-items: center; gap: 12px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25); z-index: 9999; transition: all 0.3s ease; }
+        /* Rest timer lives bottom-LEFT (help button owns bottom-right) and
+           the page bottom padding keeps the save button above the pill zone. */
+        .pv-floating-fab { position: fixed; bottom: 24px; left: 16px; background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); padding: 8px 16px; border-radius: 99px; display: flex; align-items: center; gap: 12px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25); z-index: 9999; transition: all 0.3s ease; }
         .pv-floating-fab.is-active { box-shadow: 0 8px 32px rgba(0, 142, 211, 0.2); border-color: rgba(0, 142, 211, 0.3); }
+        .pv-floating-fab.is-bubble { padding: 0; width: 46px; height: 46px; border-radius: 50%; justify-content: center; gap: 0; opacity: 0.75; }
+        .pv-floating-fab.is-bubble:hover { opacity: 1; }
+        .pv-fab-bubble { width: 100%; height: 100%; border: none; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
         .pv-fab-collapsed { padding: 10px 24px; color: #f8fafc; font-size: 15px; font-weight: 600; cursor: pointer; border: none; background: transparent; display: flex; align-items: center; gap: 10px; }
         .pv-fab-collapsed:hover { color: #38bdf8; }
         .pv-timer-clock { font-family: 'SF Pro Display', -apple-system, monospace; font-size: 22px; font-weight: 600; min-width: 65px; text-align: center; color: #f8fafc; letter-spacing: 0.5px; transition: color 0.3s ease; }
@@ -1058,8 +1063,8 @@ export default function ProgramViewer() {
         </div>
       )}
       {selectedProgram && (
-      <div className={`pv-floating-fab ${timerActive ? 'is-active' : ''}`}>
-        {timerExpanded ? (
+      <div className={`pv-floating-fab ${timerActive ? 'is-active' : ''} ${!(timerExpanded || timerActive) ? 'is-bubble' : ''}`}>
+        {(timerExpanded || timerActive) ? (
           <>
             <button className="pv-timer-btn" onClick={() => { setTimerExpanded(false); setTimerActive(false); }}><X size={18} /></button>
             <div style={{ width: '1px', height: '24px', backgroundColor: 'rgba(255,255,255,0.15)', margin: '0 2px' }}></div>
@@ -1076,7 +1081,7 @@ export default function ProgramViewer() {
             <button className={`pv-timer-btn pv-timer-play ${timerActive ? 'is-playing' : ''}`} onClick={() => setTimerActive(!timerActive)}>{timerActive ? <Pause size={18} /> : <Play size={18} style={{ marginLeft: '2px' }} />}</button>
           </>
         ) : (
-          <button className="pv-fab-collapsed" onClick={() => setTimerExpanded(true)}><Timer size={20} color="#38bdf8" /> <span>Rest Timer</span></button>
+          <button className="pv-fab-bubble" onClick={() => setTimerExpanded(true)} title="Rest Timer" aria-label="Open rest timer"><Timer size={22} color="#38bdf8" /></button>
         )}
       </div>
       )}

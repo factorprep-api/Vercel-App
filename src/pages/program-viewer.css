@@ -1,4 +1,4 @@
-.pv-container { font-family: 'Roboto Flex', 'Roboto', sans-serif; color: #333; width: 100%; min-height: 100vh; padding: 20px 8px; }
+.pv-container { font-family: 'Roboto Flex', 'Roboto', sans-serif; color: #333; width: 100%; min-height: 100vh; padding: 20px 8px 96px; }
 .pv-body { max-width: 800px; margin: 0 auto; width: 100%; }
 
 /* ===== Page Heading ===== */
