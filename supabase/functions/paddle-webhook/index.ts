@@ -144,6 +144,12 @@ Deno.serve(async (req) => {
     // Anything else is acknowledged and ignored.
   } catch (e) {
     console.error('fulfilment error:', e);
+    // Roll back the event log row: it was inserted before processing, so
+    // without this a failed fulfilment would be swallowed by the
+    // idempotency guard on Paddle's retry (logged-but-never-processed) and
+    // the entitlement would never be written. Deleting it makes the retry
+    // re-run the full fulfilment.
+    await sb.from('paddle_webhook_events').delete().eq('id', event.event_id);
     return json({ error: String(e) }, 500);
   }
 
