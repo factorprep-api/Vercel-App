@@ -23,6 +23,8 @@ export default function ProgramLibrary() {
   const [assignAthletes, setAssignAthletes] = useState(new Set());
   const [assignPrograms, setAssignPrograms] = useState([]);
   const [athleteSearch, setAthleteSearch] = useState('');
+  const [programSearch, setProgramSearch] = useState('');
+  const [removeSearch, setRemoveSearch] = useState('');
   const [toast, setToast] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [privacyFilter, setPrivacyFilter] = useState('all');
@@ -128,10 +130,12 @@ export default function ProgramLibrary() {
       .map(a => ({ row: a.row, name: a.name }));
   }, [athletesData]);
 
+  // Multi-token, case-insensitive "contains all" matching — same search
+  // behavior as the exercise library and program builder fields.
   const filteredAthletes = useMemo(() => {
     if (!athleteSearch.trim()) return athleteOptions;
-    const q = athleteSearch.toLowerCase();
-    return athleteOptions.filter(a => a.name.toLowerCase().includes(q));
+    const tokens = athleteSearch.toLowerCase().split(/\s+/);
+    return athleteOptions.filter(a => tokens.every(t => a.name.toLowerCase().includes(t)));
   }, [athleteOptions, athleteSearch]);
 
   const ownedProgramNames = useMemo(() => {
@@ -142,6 +146,14 @@ export default function ProgramLibrary() {
     }).map(r => String(r[0] || '').trim()).filter(Boolean);
     return [...new Set(names)].sort();
   }, [programData, userEmail]);
+
+  // Searchable "Available Programs" panel — same multi-token, case-insensitive
+  // "contains all" matching as the athlete search / program builder fields.
+  const filteredProgramNames = useMemo(() => {
+    if (!programSearch.trim()) return ownedProgramNames;
+    const tokens = programSearch.toLowerCase().split(/\s+/);
+    return ownedProgramNames.filter(p => tokens.every(t => p.toLowerCase().includes(t)));
+  }, [ownedProgramNames, programSearch]);
 
   const programs = useMemo(() => {
     if (!programData.length) return [];
@@ -247,6 +259,12 @@ export default function ProgramLibrary() {
 
   function clearAthleteSelection() {
     setAssignAthletes(new Set());
+  }
+
+  function toggleProgram(name) {
+    setAssignPrograms(prev =>
+      prev.includes(name) ? prev.filter(p => p !== name) : [...prev, name]
+    );
   }
 
   async function handleBulkAssign() {
@@ -551,32 +569,32 @@ export default function ProgramLibrary() {
 
             <div className="pl-assign-step">
               <h4>Step 1: Select Athlete(s)</h4>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-                <div style={{ position: 'relative', flex: 1 }}>
-                  <Search size={16} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#999' }} />
+              <div className="pl-select-panel">
+                <div className="pl-panel-search-row">
+                  <Search size={15} className="pl-athlete-search-icon" />
                   <input
                     type="text"
-                    className="pl-input"
-                    style={{ paddingLeft: 32 }}
+                    className="pl-panel-search-input"
                     value={athleteSearch}
                     onChange={e => setAthleteSearch(e.target.value)}
                     placeholder="Search athletes..."
+                    autoComplete="off"
                   />
                 </div>
-              </div>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 15 }}>
-                <button onClick={selectAllFiltered} className="pl-athlete-action-btn pl-athlete-select-all">Select All Visible</button>
-                <button onClick={clearAthleteSelection} className="pl-athlete-action-btn pl-athlete-clear-all">Clear All</button>
-              </div>
-              <div className="pl-athlete-list-container">
-                {filteredAthletes.length === 0 ? (
-                  <p style={{ padding: 16, color: '#888', textAlign: 'center' }}>No athletes found.</p>
-                ) : filteredAthletes.map(a => (
-                  <label key={a.row} className={`pl-athlete-item ${assignAthletes.has(a.row) ? 'selected' : ''}`}>
-                    <input type="checkbox" checked={assignAthletes.has(a.row)} onChange={() => toggleAthlete(a.row)} className="pl-athlete-checkbox" />
-                    <span className="pl-athlete-name">{a.name}</span>
-                  </label>
-                ))}
+                <div className="pl-panel-toolbar">
+                  <button onClick={selectAllFiltered} className="pl-athlete-action-btn pl-athlete-select-all">Select All Visible</button>
+                  <button onClick={clearAthleteSelection} className="pl-athlete-action-btn pl-athlete-clear-all">Clear All</button>
+                </div>
+                <div className="pl-panel-list">
+                  {filteredAthletes.length === 0 ? (
+                    <p style={{ padding: 16, color: '#888', textAlign: 'center' }}>No athletes found.</p>
+                  ) : filteredAthletes.map(a => (
+                    <label key={a.row} className={`pl-athlete-item ${assignAthletes.has(a.row) ? 'selected' : ''}`}>
+                      <input type="checkbox" checked={assignAthletes.has(a.row)} onChange={() => toggleAthlete(a.row)} className="pl-athlete-checkbox" />
+                      <span className="pl-athlete-name">{a.name}</span>
+                    </label>
+                  ))}
+                </div>
               </div>
               <p className="pl-selection-count">{assignAthletes.size} athlete(s) selected</p>
             </div>
@@ -587,19 +605,37 @@ export default function ProgramLibrary() {
                 removeLoading ? (
                   <p style={{ padding: 12, color: '#888', textAlign: 'center' }}>Loading assignments…</p>
                 ) : (
-                  <div className="pl-athlete-list-container" style={{ maxHeight: 260 }}>
+                  <div className="pl-select-panel">
+                    <div className="pl-panel-search-row">
+                      <Search size={15} className="pl-athlete-search-icon" />
+                      <input
+                        type="text"
+                        className="pl-panel-search-input"
+                        value={removeSearch}
+                        onChange={e => setRemoveSearch(e.target.value)}
+                        placeholder="Search programs..."
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="pl-panel-list" style={{ maxHeight: 240 }}>
                     {(() => {
+                      // Same multi-token search behavior as the other panels:
+                      // case-insensitive, every token must appear in the
+                      // program name or the athlete's group name.
+                      const tokens = removeSearch.toLowerCase().split(/\s+/).filter(Boolean);
+                      const matchesSearch = a => tokens.every(t =>
+                        a.programName.toLowerCase().includes(t) || a.athleteName.toLowerCase().includes(t));
                       const groups = selectedRemoveNames
                         .map(name => ({
                           name,
-                          items: removeAssignments.filter(a => a.athleteName.toLowerCase() === name.toLowerCase())
+                          items: removeAssignments.filter(a => a.athleteName.toLowerCase() === name.toLowerCase() && matchesSearch(a))
                         }));
                       const anyItems = groups.some(g => g.items.length > 0);
                       if (!anyItems) {
                         return <p style={{ padding: 16, color: '#888', textAlign: 'center' }}>
                           {removeAssignments.length === 0
                             ? 'No assigned programs found for the selected athlete(s).'
-                            : 'The selected athlete(s) have no assigned programs.'}
+                            : 'No matches found.'}
                         </p>;
                       }
                       return groups.map(g => (
@@ -624,20 +660,40 @@ export default function ProgramLibrary() {
                         </div>
                       ));
                     })()}
+                    </div>
                   </div>
                 )
               ) : (
                 <>
-                  <label className="pl-program-label">Available Programs:</label>
-                  <select
-                    className="pl-multi-select"
-                    multiple
-                    value={assignPrograms}
-                    onChange={e => setAssignPrograms(Array.from(e.target.selectedOptions).map(o => o.value))}
-                  >
-                    {ownedProgramNames.map(p => <option key={p} value={p}>{p}</option>)}
-                  </select>
-                  <p className="pl-multi-select-help">Hold Ctrl/Cmd to select multiple programs.</p>
+                  <div className="pl-select-panel">
+                    <div className="pl-panel-search-row">
+                      <Search size={15} className="pl-athlete-search-icon" />
+                      <input
+                        type="text"
+                        className="pl-panel-search-input"
+                        value={programSearch}
+                        onChange={e => setProgramSearch(e.target.value)}
+                        placeholder="Search programs..."
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="pl-panel-list">
+                      {filteredProgramNames.length === 0 ? (
+                        <p style={{ padding: 16, color: '#888', textAlign: 'center' }}>No programs found.</p>
+                      ) : filteredProgramNames.map(p => (
+                        <label key={p} className={`pl-athlete-item ${assignPrograms.includes(p) ? 'selected' : ''}`}>
+                          <input
+                            type="checkbox"
+                            checked={assignPrograms.includes(p)}
+                            onChange={() => toggleProgram(p)}
+                            className="pl-athlete-checkbox"
+                          />
+                          <span className="pl-athlete-name">{p}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="pl-selection-count">{assignPrograms.length} program(s) selected</p>
                 </>
               )}
               {assignMode === 'remove' && (
