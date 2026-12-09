@@ -56,7 +56,25 @@ existing entitlements working.
   custom_data.athlete_id is absent - email changes in Paddle checkout could
   mis-attribute. custom_data carries the id from the checkout session.
 
-## 4. Regression test matrix
+## 4. Paddle go-live checklist (Paddle is NOT yet connected)
+
+The webhook fix (W1) lives in the repo but is NOT deployed - Edge Functions
+are hosted by Supabase, not Vercel, so a git push never deploys them. Deploy
+as part of the Paddle connection setup:
+
+1. supabase login (browser auth)
+2. supabase functions deploy paddle-webhook
+3. supabase secrets set PADDLE_WEBHOOK_SECRET=pdl_ntfset_...  (from Paddle)
+4. Register the webhook URL in the Paddle dashboard:
+   https://<project-ref>.supabase.co/functions/v1/paddle-webhook
+   (select transaction.completed + subscription.* events)
+5. Sandbox test purchase -> entitlement row appears -> pods unlock.
+6. Replay/duplicate event -> no double grant.
+
+Until then the old function version runs harmlessly - with Paddle
+unconnected, no events ever reach it.
+
+## 5. Regression test matrix
 
 1. Buy a one-time product (sandbox) -> entitlement lifetime -> pods appear.
 2. Buy a subscription -> active; cancel -> pods disappear; resubscribe -> back.
