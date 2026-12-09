@@ -409,6 +409,11 @@ export default function ProgramBuilder() {
         localStorage.removeItem('fp_builder_data_v3');
 
         showToast(loadProgramName && loadProgramName !== finalName ? 'Saved as new program!' : 'Program saved!');
+        // Non-fatal issues from the save (e.g. corrupt advanced settings
+        // ignored) surface here so nothing is lost silently.
+        if (res.warnings && res.warnings.length > 0) {
+          showToast(res.warnings.join('; '), true);
+        }
         setDraft([]);
         setEditingIndex(null);
         // Full program save resets the ENTIRE builder back to its original

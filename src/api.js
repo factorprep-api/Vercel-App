@@ -1966,6 +1966,41 @@ const insertProgramExercises = async (progIds, programRows, exMap) => {
 
 
 
+// Builds the jsonb exercise payload shared by the atomic save RPCs
+// (program_atomic_save_v1.14.1.sql). Corrupt advanced JSON degrades to an
+// empty object and is reported in warnings - config loss is never silent.
+const buildExercisePayload = (programRows, exMap) => {
+  const payload = [];
+  const warnings = [];
+  let sortOrder = 0;
+  for (const r of programRows) {
+    const exName = (r[3] || '').trim();
+    if (!exName) continue;
+    const exId = exMap[exName.toLowerCase()];
+    if (!exId) throw new Error(`Exercise not found in library: ${exName}`);
+    let adv = {};
+    try { adv = typeof r[13] === 'string' ? JSON.parse(r[13]) : (r[13] || {}); }
+    catch { adv = {}; warnings.push(`Corrupt advanced settings ignored for: ${exName}`); }
+    payload.push({
+      exercise_id: exId,
+      sort_order: sortOrder++,
+      sets: parseInt(r[4]) || null,
+      reps: r[5] || '',
+      intensity_pct: parseInt(r[6]) || null,
+      tempo: r[7] || '',
+      rest: r[8] || '',
+      phase: r[2] || 'Work Block',
+      advanced: adv
+    });
+  }
+  return { payload, warnings };
+};
+
+// PostgREST wording for a missing RPC - used to decide whether to fall back
+// to the legacy client-side save path on databases without v1.14.1 applied.
+const isMissingRpcError = (message) =>
+  /could not find the function|schema cache|does not exist/i.test(message || '');
+
 export const saveFullProgram = async (programRows) => {
   try {
     if (!programRows || programRows.length === 0) return { status: 'Error', message: 'No rows provided' };
@@ -1987,6 +2022,25 @@ export const saveFullProgram = async (programRows) => {
     const privacy = (firstRow[10] || 'PUBLIC').toLowerCase();
     const mediaUrl = firstRow[12] || '';
 
+    const { payload, warnings } = buildExercisePayload(programRows, exMap);
+
+    // Atomic path (v1.14.1): program + exercises in ONE transaction - a
+    // failure can no longer leave an orphaned empty program behind.
+    try {
+      const { error: rpcErr } = await supabase.rpc('save_program_atomic', {
+        p_name: progName, p_category: cat, p_privacy: privacy,
+        p_notes: notes, p_media_url: mediaUrl, p_exercises: payload
+      });
+      if (rpcErr) throw new Error(rpcErr.message);
+      return { status: 'Success', warnings };
+    } catch (rpcE) {
+      if (!isMissingRpcError(rpcE.message)) {
+        return { status: 'Error', message: rpcE.message };
+      }
+      // else: RPC not installed yet - fall through to the legacy path.
+    }
+
+    // Legacy fallback path (pre-v1.14.1 database).
     const { data: prog, error: pErr } = await supabase.from('programs').insert({
       name: progName,
       category: cat,
@@ -2000,7 +2054,7 @@ export const saveFullProgram = async (programRows) => {
 
     await insertProgramExercises([prog.id], programRows, exMap);
 
-    return { status: 'Success' };
+    return { status: 'Success', warnings };
   } catch (err) {
     return { status: 'Error', message: err.message };
   }
@@ -2021,18 +2075,35 @@ export const assignProgramBulk = async (athleteRows, programAssignment) => {
 
     const { data: athletes } = await supabase.from('athletes').select('id, name');
     const programNames = programAssignment.split(',').map(s => s.trim()).filter(Boolean);
-    const { data: programs } = await supabase.from('programs').select('id, name').in('name', programNames);
+    const { data: programs, error: progErr } = await supabase
+      .from('programs').select('id, name, privacy, owner_user_id').in('name', programNames);
+    if (progErr) return { status: 'Error', message: progErr.message };
 
     if (!athletes || !programs) return { status: 'Error', message: 'Missing data' };
     
     const athleteIds = athletes.filter(a => athleteNamesToAssign.includes(a.name)).map(a => a.id);
 
+    // v1.14.1: resolve same-named programs deterministically - the assigning
+    // coach's OWN program wins; otherwise ONE public template. Matching by
+    // name alone fanned a single assignment out to every same-named program
+    // (two coaches can legitimately own a program with the same name when
+    // both built from a public template), giving the athlete duplicates.
+    const programIds = [];
+    for (const pname of programNames) {
+      const matches = (programs || []).filter(p => p.name === pname);
+      if (matches.length === 0) continue;
+      const own = matches.find(p => user && p.owner_user_id === user.id);
+      const pub = matches.find(p => (p.privacy || '').toLowerCase() === 'public');
+      const chosen = own || pub || matches[0];
+      if (!programIds.includes(chosen.id)) programIds.push(chosen.id);
+    }
+
     const inserts = [];
     for (const athId of athleteIds) {
-      for (const prog of programs) {
+      for (const progId of programIds) {
         inserts.push({
           athlete_id: athId,
-          program_id: prog.id,
+          program_id: progId,
           assigned_by: user ? user.id : null,
           status: 'active'
         });
@@ -2153,9 +2224,36 @@ export const updateProgram = async (oldName, programRows) => {
       .map(p => p.id);
     if (ownedIds.length === 0) return await saveFullProgram(programRows);
 
+    const firstRow = programRows[0];
+    const { payload, warnings } = buildExercisePayload(programRows, exMap);
+
+    // Atomic path (v1.14.1): metadata update + exercise replacement in ONE
+    // transaction - the old delete-then-insert split could leave the program
+    // with zero exercises if the insert failed. Only offered when exactly
+    // one owned program matches the name; duplicate-name legacy rows keep
+    // the legacy path (which updates all of them).
+    if (ownedIds.length === 1) {
+      try {
+        const { error: rpcErr } = await supabase.rpc('update_program_atomic', {
+          p_program_id: ownedIds[0], p_name: firstRow[0],
+          p_category: firstRow[1] || 'Gym Workout',
+          p_privacy: (firstRow[10] || 'PUBLIC').toLowerCase(),
+          p_notes: firstRow[9] || '', p_media_url: firstRow[12] || '',
+          p_exercises: payload
+        });
+        if (rpcErr) throw new Error(rpcErr.message);
+        return { status: 'Success', warnings };
+      } catch (rpcE) {
+        if (!isMissingRpcError(rpcE.message)) {
+          return { status: 'Error', message: rpcE.message };
+        }
+        // else: RPC not installed yet - fall through to the legacy path.
+      }
+    }
+
+    // Legacy fallback path (pre-v1.14.1 database, or duplicate owned names).
     // 3. Update the metadata IN PLACE. The name column is included so a
     // rename edits the loaded program rather than leaving it stale.
-    const firstRow = programRows[0];
     const { error: updErr } = await supabase.from('programs').update({
       name: firstRow[0],
       category: firstRow[1] || 'Gym Workout',
@@ -2175,7 +2273,7 @@ export const updateProgram = async (oldName, programRows) => {
 
     await insertProgramExercises(ownedIds, programRows, exMap);
 
-    return { status: 'Success' };
+    return { status: 'Success', warnings };
   } catch (err) { return { status: 'Error', message: err.message }; }
 };
 
@@ -2201,9 +2299,11 @@ export const updateLogbookEntry = async ({ athlete, sessionDate, exercise, setNu
 
     const targetId = entries[setNumber - 1].id;
     const updateData = {};
-    if (field === 'weight') updateData.metric_value = parseFloat(newValue) || 0;
-    if (field === 'reps') updateData.reps = parseInt(newValue) || 0;
-    if (field === 'intensity') updateData.intensity_pct = parseInt(newValue) || 0;
+    // Blank edits clear the value (null) instead of writing a fake 0 -
+    // zeros must mean a genuine zero (same rule as the save path).
+    if (field === 'weight') updateData.metric_value = newValue === '' ? null : (parseFloat(newValue) || 0);
+    if (field === 'reps') updateData.reps = newValue === '' ? null : (parseInt(newValue) || 0);
+    if (field === 'intensity') updateData.intensity_pct = newValue === '' ? null : (parseInt(newValue) || 0);
 
     const { error } = await supabase.from('logbook_entries').update(updateData).eq('id', targetId);
     if (error) return { status: 'Error', message: error.message };
