@@ -958,7 +958,8 @@ export default function ProgramViewer() {
                           <div className="pv-inputs" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                             <div className="pv-input-group">
                               <span className="pv-input-label">reps</span>
-                              <input type="text" className="pv-input pv-input-text" placeholder={set.reps || '--'} value={input.reps || ''} onChange={e => handleInputChange(group.id, idx, 'reps', e.target.value)} />
+                              {/* Numeric pad on mobile: the reps input was type="text", so tapping it opened the full text keyboard while the kg field (type="number") correctly opened a numeric pad. type="number" + inputMode="numeric" mirrors the kg field. Safe for time exercises too: their actuals live in the time/dist fields, and a bare number parses identically to "35s" everywhere the reps string is read. */}
+                              <input type="number" min="0" inputMode="numeric" className="pv-input pv-input-text" placeholder={set.reps || '--'} value={input.reps || ''} onChange={e => handleInputChange(group.id, idx, 'reps', e.target.value)} />
                             </div>
                             {metrics.distance && (
                               <div className="pv-input-group">
