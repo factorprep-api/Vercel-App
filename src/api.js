@@ -9,9 +9,11 @@ import { ymd } from './utils/cycleMath';
 // ==========================================
 export const fetchAthletes = async () => {
   try {
-    const { data: athletesData, error: aErr } = await supabase
+    // Paged (SE2): the club-wide roster read silently truncates at the
+    // 1,000-row PostgREST cap once the roster grows past it.
+    const { rows: athletesData, error: aErr } = await pagedSelect(() => supabase
       .from('athletes')
-      .select('id, name, role, primary_club_id, user_id, coach_user_id, email, athlete_team_memberships(active_pods), assignments(status, expires_at, programs(name))');
+      .select('id, name, role, primary_club_id, user_id, coach_user_id, email, athlete_team_memberships(active_pods), assignments(status, expires_at, programs(name))'));
 
     if (aErr) return { athletes: [], error: aErr.message };
 
@@ -263,13 +265,15 @@ export const saveWellnessLog = async (payload) => {
 
 export const fetchWellnessLogs = async () => {
   try {
-    const { data, error } = await supabase
+    // Paged (SE2): wellness_logs grows every day per athlete — a bare select
+    // silently truncates at the 1,000-row cap.
+    const { rows: logs, error } = await pagedSelect(() => supabase
       .from('wellness_logs')
       .select('date, grip_kg, feeling, soreness, sleep, nutrition, athletes(name, email)')
       .is('deleted_at', null)
-      .order('date', { ascending: true });
+      .order('date', { ascending: true }));
     if (error) return { data: [] };
-    const rows = (data || []).map(w => [
+    const rows = (logs || []).map(w => [
       w.date ? `${w.date}T00:00:00` : '',   // local-midnight so date displays correctly everywhere
 
       w.athletes ? w.athletes.email : '',    // email — CoachSchedule joins wellness by email
@@ -339,13 +343,14 @@ export const saveCycleLog = async (payload) => {
 
 export const fetchCycleLogs = async () => {
   try {
-    const { data, error } = await supabase
+    // Paged (SE2): cycle_logs grows unbounded.
+    const { rows: logs, error } = await pagedSelect(() => supabase
       .from('cycle_logs')
       .select('entry_date, entry_kind, athletes(name, email)')
       .is('deleted_at', null)
-      .order('entry_date', { ascending: true });
+      .order('entry_date', { ascending: true }));
     if (error) return { data: [] };
-    const rows = (data || []).map(c => [
+    const rows = (logs || []).map(c => [
       c.entry_date ? `${c.entry_date}T00:00:00` : '',
       c.athletes ? c.athletes.email : '',
       c.athletes ? c.athletes.name : '',
@@ -413,6 +418,28 @@ const fetchAllPages = async (table, select, orderCol = 'id') => {
     if (error) return { rows: null, error: error.message };
     if (data) rows.push(...data);
     if (!data || data.length < FOOD_DB_PAGE_SIZE) break; // short page = last page
+  }
+  return { rows, error: null };
+};
+
+// Generic paged read for any GROWING table (logbook_entries, session_logs,
+// wellness_logs, athlete_maxes, rosters...). PostgREST caps every response at
+// 1,000 rows (live Max Rows) — a bare select on one of these silently drops
+// everything past the cap. That is exactly how the exercise library broke
+// session saves (SE1) and how the food DB once lost everything past
+// "Bread, oatmeal". `build` must return a FRESH query builder each call
+// (supabase builders are single-use thenables); filters and ordering live
+// inside it, only the range window is applied here.
+const PAGE_SIZE = 1000;
+const pagedSelect = async (build) => {
+  const rows = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await build().range(from, from + PAGE_SIZE - 1);
+    if (error) return { rows: null, error: error.message };
+    if (data) rows.push(...data);
+    if (!data || data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
   }
   return { rows, error: null };
 };
@@ -1162,19 +1189,23 @@ export const updateScheduleProposal = async (sessionId, fields) => {
 
 export const fetchSchedule = async (athleteName, email) => {
   try {
+    // Paged (SE2): BOTH tables grow every day (proposals plus every logged
+    // session in the club). A bare select silently truncates at the 1,000-row
+    // cap — sessions would vanish from schedules and the proposal->log merges
+    // would start failing once the club crosses the cap.
     const [sessRes, logRes] = await Promise.all([
-      supabase.from('schedule_sessions')
+      pagedSelect(() => supabase.from('schedule_sessions')
         .select('id, date, session_type, proposed_mins, proposed_rpe, proposed_load, location, notes, attached_program_id, programs(name), athletes(name, email)')
-        .order('date', { ascending: true }),
-      supabase.from('session_logs')
+        .order('date', { ascending: true })),
+      pagedSelect(() => supabase.from('session_logs')
         .select('id, session_id, date, session_type, actual_mins, actual_rpe, actual_load, location, notes, athletes(name, email)')
         .is('deleted_at', null)
-        .order('date', { ascending: true })
+        .order('date', { ascending: true }))
     ]);
     if (sessRes.error || logRes.error) return { data: [] };
 
-    const proposals = sessRes.data || [];
-    const logs = logRes.data || [];
+    const proposals = sessRes.rows || [];
+    const logs = logRes.rows || [];
 
     // Row filter: no args = coach view (everything); otherwise match email OR name
     const matches = (rowEmail, rowName) => {
@@ -1255,10 +1286,11 @@ export const fetchSchedule = async (athleteName, email) => {
 export const fetchAttachablePrograms = async () => {
   try {
     const { data: { user } } = await supabase.auth.getUser();
-    const { data, error } = await supabase
+    // Paged (SE2): same 1,000-row cap discipline as fetchPrograms.
+    const { rows, error } = await pagedSelect(() => supabase
       .from('programs')
       .select('id, name, category, privacy, owner_user_id')
-      .order('name', { ascending: true });
+      .order('name', { ascending: true }));
     if (error) return { programs: [], error: error.message };
 
     // S3: prefer the coach's OWN row when the same program name exists from
@@ -1266,7 +1298,7 @@ export const fetchAttachablePrograms = async () => {
     // same-named row came back first (arbitrary).
     const ownId = user ? user.id : null;
     const byName = {};
-    (data || []).forEach(p => {
+    (rows || []).forEach(p => {
       const name = String(p.name || '').trim();
       if (!name) return;
       if (!byName[name]) byName[name] = [];
@@ -1389,16 +1421,19 @@ export const fetchLogbookByAthlete = async (athleteName) => {
   try {
     const athleteId = await resolveAthleteRow(athleteName);
     if (!athleteId) return { status: "Success", count: 0, data: [] };
-    const { data, error } = await supabase
+    // Paged (SE2): the athlete's training history grows every session — a
+    // bare select silently truncates at the 1,000-row cap, which would
+    // corrupt History Vault, target recall and coach volume math.
+    const { rows: logRows, error } = await pagedSelect(() => supabase
       .from('logbook_entries')
       // select * so the read works whether or not the v1.14.0 metric
       // columns have been added yet (missing keys map to null).
       .select('*, exercises(exercise_name), programs(name)') // CHANGED
       .eq('athlete_id', athleteId)
       .is('deleted_at', null)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false }));
     if (error) return { status: "Error", data: [] };
-    const rows = (data || []).map(r => ({
+    const rows = (logRows || []).map(r => ({
       date: r.created_at,
       prog: r.programs ? r.programs.name : '',
       ex: r.exercises ? r.exercises.exercise_name : '', // CHANGED
@@ -1419,15 +1454,17 @@ export const getLatestMaxes = async (athleteName) => {
   try {
     const athleteId = await resolveAthleteRow(athleteName);
     if (!athleteId) return { status: "Success", count: 0, maxes: {} };
-    const { data, error } = await supabase
+    // Paged (SE2): athlete_maxes grows with every recorded 1RM — same cap
+    // discipline as every other growing read.
+    const { rows: maxRows, error } = await pagedSelect(() => supabase
       .from('athlete_maxes')
       .select('date, one_rm_kg, exercises(exercise_name)') // CHANGED
       .eq('athlete_id', athleteId)
       .is('deleted_at', null)
-      .order('date', { ascending: false });
+      .order('date', { ascending: false }));
     if (error) return { status: "Error", maxes: {} };
     const maxes = {};
-    for (const row of data || []) {
+    for (const row of maxRows || []) {
       const exercise = row.exercises ? row.exercises.exercise_name : null; // CHANGED
       const val = Number(row.one_rm_kg) || 0;
       if (exercise && val > 0 && !maxes[exercise]) maxes[exercise] = val;
@@ -1747,6 +1784,20 @@ export const saveSession = async (payload) => {
         .maybeSingle();
       if (propErr) return { status: 'Error', message: propErr.message };
       if (!prop) return { status: 'Error', message: 'Proposed session not found' };
+      // Idempotency guard (SE3): re-completing the same proposal (e.g.
+      // re-opening the paperclip link after a completed save) would insert a
+      // SECOND session_logs row linked to the same session — double-counted
+      // load plus a duplicate set of logbook entries. Nothing in the DB
+      // prevents it (no unique constraint on session_id), so check here.
+      const { data: priorLog } = await supabase
+        .from('session_logs')
+        .select('id')
+        .eq('session_id', payload.sessionId)
+        .is('deleted_at', null)
+        .limit(1);
+      if (priorLog && priorLog.length > 0) {
+        return { status: 'Error', message: 'This session has already been logged. Correct the actuals by long-pressing the session card on your schedule.' };
+      }
       athleteId = prop.athlete_id;
       // NOTE: actual_load is a GENERATED column in session_logs — never
       // insert it; the database computes it from actual_mins × actual_rpe.
@@ -2142,11 +2193,16 @@ export const assignProgramBulk = async (athleteRows, programAssignment) => {
       }
     });
 
-    const { data: athletes } = await supabase.from('athletes').select('id, name');
+    // Paged (SE2): club-wide roster read — same cap discipline as
+    // fetchAthletes; a bare select would silently truncate at 1,000 rows and
+    // assignments for athletes past the cap would silently no-op.
+    const { rows: athletes, error: athErr } = await pagedSelect(() =>
+      supabase.from('athletes').select('id, name'));
     const programNames = programAssignment.split(',').map(s => s.trim()).filter(Boolean);
     const { data: programs, error: progErr } = await supabase
       .from('programs').select('id, name, privacy, owner_user_id').in('name', programNames);
     if (progErr) return { status: 'Error', message: progErr.message };
+    if (athErr) return { status: 'Error', message: athErr.message };
 
     if (!athletes || !programs) return { status: 'Error', message: 'Missing data' };
     

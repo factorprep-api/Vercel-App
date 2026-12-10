@@ -70,6 +70,8 @@ COACH RESULTS (coach)
 | C1 | medium | calcSetVolume read sets (undefined) and weight (wrong field) — volume always 0 | sets default 1 (row-per-set), weight from wt | 2b9c5ae |
 | C2 | medium | progression chart: same sets bug — estimated 1RM per week never computed | sets default 1 | b06cf19 |
 | SE1 | critical | saveSession resolved exercises via a bare un-paginated .select() run AFTER the session insert: PostgREST caps every response at 1,000 rows (the exercises table holds 3,000+), so the name->id map was silently truncated — every exercise outside the window failed the exact-name match and was dropped from the logbook, surfacing as "not found in the exercise library" for the athlete's WHOLE program. The same cap applied to the un-paginated programs fetch. Secondary: the 1RM loop did 2 sequential round-trips per 100% set (a full-body program = 40+ round-trips), and supabase-js has no request timeout, so one hung request left the sRPE modal stuck on "Saving..." forever with no error | library resolution moved BEFORE the session insert via paginated fetchAllExercises + lowercase map (a fetch failure now aborts loudly, nothing written); programs fetch paginated too; 1RM capture batched to ONE read + ONE bulk insert (strongest 100% set per exercise wins — same end state); executeSave hardened with a 60s timeout race + finally so "Saving..." can never stick | (this commit) |
+| SE2 | high | the M1 claim ("fetchMedicalLogs was the last silent-truncation read in the app") was wrong: seven more GROWING-table reads were bare un-paginated selects — fetchLogbookByAthlete (the athlete's ENTIRE training history; truncation corrupts History Vault, viewer target recall and coach volume math), fetchSchedule (club-wide schedule_sessions AND session_logs; sessions silently vanish and proposal->log merges fail), fetchWellnessLogs, fetchCycleLogs, getLatestMaxes, fetchAthletes (club roster) and fetchAttachablePrograms. Same bug class as SE1 — all hit the PostgREST 1,000-row cap as data grows | shared pagedSelect helper (fresh query builder per page, short page terminates the walk); all seven reads now walk pages; bounded reads (today/2-day windows, limit(1) lookups) left as-is | (this commit) |
+| SE3 | medium | no idempotency on session-linked completion: re-opening a completed proposal's paperclip link and saving again inserts a SECOND session_logs row for the same session_id (double-counted load) plus a duplicate set of logbook entries — the DB has no unique constraint on session_id and the schedule's Actual flip does not remove the link | pre-insert guard in saveSession's session-linked branch: an existing non-deleted log for that session_id returns a clear error directing the athlete to the discreet edit on the schedule card | (this commit) |
 
 ## 3. Database invariants (run after changes; ALL must return zero rows)
 
@@ -143,3 +145,11 @@ Coach Results:
 21. 1RM capture: one 100% set above the current max writes exactly one
     athlete_maxes row; sub-max sets and coach-entered higher maxes are
     untouched (batched path preserves the old per-set outcome).
+22. Growing-table reads (SE2): with >1,000 rows in logbook_entries /
+    session_logs / wellness_logs, History Vault, schedules and wellness
+    views still show EVERY row (paged reads) — nothing silently vanishes.
+23. Double completion (SE3): completing a proposal twice (re-open the
+    paperclip link after a save) is refused with a clear message — no
+    second session_logs row, no duplicated logbook sets.
+24. Roster (SE2): a club past 1,000 athletes still renders the full roster
+    (fetchAthletes is paged).
