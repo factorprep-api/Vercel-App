@@ -740,22 +740,39 @@ export default function ProgramViewer() {
       payload.location = 'App Logged';
       payload.notes = `Program: ${loggedProgStr}`;
     }
+    // supabase-js requests have no default timeout: one hung request used to
+    // leave this modal stuck on "Saving..." forever with no error and no way
+    // to recover (SE1). Race a hard timeout so the button always comes back
+    // with an honest error, and reset `saving` in a finally so it can never
+    // stick regardless of which path the save takes.
     try {
-      const res = await saveSession(payload);
-      if (res.status === 'Success') {
-        if (res.warnings && res.warnings.length > 0) {
-          alert('Session saved, but some exercises could not be logged: ' + res.warnings.join('; '));
+      const TIMEOUT_MS = 60000;
+      let timerId = null;
+      const timer = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error('Request timed out')), TIMEOUT_MS);
+      });
+      try {
+        const res = await Promise.race([saveSession(payload), timer]);
+        if (res.status === 'Success') {
+          if (res.warnings && res.warnings.length > 0) {
+            alert('Session saved, but some exercises could not be logged: ' + res.warnings.join('; '));
+          }
+          setSaveSuccess(true);
+          setShowSrpeModal(false);
+          setTimeout(() => navigate(linkedSessionId ? '/athlete-schedule' : '/athlete-hub'), 2000);
+        } else {
+          alert('Save failed: ' + (res.message || 'Unknown error'));
         }
-        setSaveSuccess(true);
-        setShowSrpeModal(false);
-        setTimeout(() => navigate(linkedSessionId ? '/athlete-schedule' : '/athlete-hub'), 2000);
-      } else {
-        alert('Save failed: ' + (res.message || 'Unknown error'));
+      } finally {
+        if (timerId) clearTimeout(timerId);
       }
-    } catch {
-      alert('Network error. Please try again.');
+    } catch (err) {
+      alert(err && err.message === 'Request timed out'
+        ? 'The save took too long — check your connection and try again. If it keeps failing, your sets may not have been logged.'
+        : 'Network error. Please try again.');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   }
 
   const getInputClass = (targetData, inputType, overrideExists) => {

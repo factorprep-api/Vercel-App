@@ -33,10 +33,12 @@ PROGRAM VIEWER (athlete)
      assigned program UUID when same-named programs exist)
   -> inputs captured per set (weight kg / time seconds / distance metres,
      athlete value > prescribed target > calculated target)
-  -> saveSession: session_logs row (duration/RPE from sRPE modal, RPE 1-10)
-     + ONE logbook_entries row PER SET + 1RM auto-capture (100% sets, Epley,
-     only if it beats the current max)
-
+  -> saveSession: exercise resolution FIRST (paginated fetchAllExercises +
+     lowercase map; a library fetch failure aborts loudly BEFORE anything
+     is written)
+     -> session_logs row (duration/RPE from sRPE modal, RPE 1-10)
+     + ONE logbook_entries row PER SET + batched 1RM auto-capture
+     (100% sets, Epley, only if it beats the current max)
 MY PROGRESS (athlete)
   -> fetchLogbookByAthlete (select *, nulls preserved)
   -> History Vault: program-definition skeleton + logbook join
@@ -67,6 +69,7 @@ COACH RESULTS (coach)
 | L3 | low | dead updateAssignment export carried the old name-fan-out bug | removed | ce1fc2f |
 | C1 | medium | calcSetVolume read sets (undefined) and weight (wrong field) — volume always 0 | sets default 1 (row-per-set), weight from wt | 2b9c5ae |
 | C2 | medium | progression chart: same sets bug — estimated 1RM per week never computed | sets default 1 | b06cf19 |
+| SE1 | critical | saveSession resolved exercises via a bare un-paginated .select() run AFTER the session insert: PostgREST caps every response at 1,000 rows (the exercises table holds 3,000+), so the name->id map was silently truncated — every exercise outside the window failed the exact-name match and was dropped from the logbook, surfacing as "not found in the exercise library" for the athlete's WHOLE program. The same cap applied to the un-paginated programs fetch. Secondary: the 1RM loop did 2 sequential round-trips per 100% set (a full-body program = 40+ round-trips), and supabase-js has no request timeout, so one hung request left the sRPE modal stuck on "Saving..." forever with no error | library resolution moved BEFORE the session insert via paginated fetchAllExercises + lowercase map (a fetch failure now aborts loudly, nothing written); programs fetch paginated too; 1RM capture batched to ONE read + ONE bulk insert (strongest 100% set per exercise wins — same end state); executeSave hardened with a 60s timeout race + finally so "Saving..." can never stick | (this commit) |
 
 ## 3. Database invariants (run after changes; ALL must return zero rows)
 
@@ -130,3 +133,13 @@ Coach Results:
     intensity-estimated).
 17. Progression chart (estimated 1RM/week) computes.
 18. CSV export: correct sets, blanks for uncaptured weight.
+
+19. Library past the cap (viewer/session save, SE1): save a session for a
+    program whose exercises fall outside the first 1,000 library rows
+    (e.g. alphabetically late names) -> ZERO "not found" warnings and every
+    set logged in the logbook.
+20. Save resilience (SE1): an interrupted/hung request recovers the sRPE
+    modal within ~60s with an honest error — "Saving..." never sticks.
+21. 1RM capture: one 100% set above the current max writes exactly one
+    athlete_maxes row; sub-max sets and coach-entered higher maxes are
+    untouched (batched path preserves the old per-set outcome).

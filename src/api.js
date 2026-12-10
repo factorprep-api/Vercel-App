@@ -1780,20 +1780,56 @@ export const saveSession = async (payload) => {
       };
     }
 
+    // Resolve the exercise library BEFORE the session row is written: a
+    // library fetch failure must abort the save loudly (nothing written)
+    // instead of logging a session whose every exercise was silently dropped.
+    // v1.14.3 (SE1): this fetch used to be a bare .select() AFTER the session
+    // insert — PostgREST caps every response at 1,000 rows and the exercises
+    // table holds 3,000+, so the name->id map was silently truncated (and
+    // under the athlete's JWT the ex_select RLS policy narrows it further).
+    // Every exercise outside that window failed the exact-name match and was
+    // dropped from the logbook with only a warning — "not found in the
+    // exercise library" for the athlete's WHOLE program. Same truncation
+    // resolveProgramExercises fixed for the builder save path; paginate
+    // identically here and resolve through a lowercase map.
+    let exByName = null;
+    let progByName = null;
+    if (payload.sets && payload.sets.length > 0) {
+      const { all: exRows, error: exFetchErr } = await fetchAllExercises();
+      if (exFetchErr) return { status: 'Error', message: `Could not load exercise library: ${exFetchErr}` };
+      exByName = {};
+      (exRows || []).forEach(e => { exByName[String(e.exercise_name || '').toLowerCase()] = e; });
+      // The same 1,000-row cap applies to programs — paginate the same way so
+      // this lookup can never silently truncate either.
+      const PROG_PAGE_SIZE = 1000;
+      progByName = {};
+      let progFrom = 0;
+      for (;;) {
+        const { data: progPage, error: progErr } = await supabase
+          .from('programs')
+          .select('id, name')
+          .range(progFrom, progFrom + PROG_PAGE_SIZE - 1);
+        if (progErr) return { status: 'Error', message: `Could not load programs: ${progErr.message}` };
+        (progPage || []).forEach(p => {
+          const key = String(p.name || '').toLowerCase();
+          if (key && !progByName[key]) progByName[key] = p;
+        });
+        if (!progPage || progPage.length < PROG_PAGE_SIZE) break;
+        progFrom += PROG_PAGE_SIZE;
+      }
+    }
+
     const { error: sErr } = await supabase.from('session_logs').insert(sessionRow).select('id').single();
     if (sErr) return { status: 'Error', message: sErr.message };
 
     let saveWarnings = null;
     if (payload.sets && payload.sets.length > 0) {
-      const { data: allExercises } = await supabase.from('exercises').select('id, exercise_name'); // CHANGED
-      const { data: allPrograms } = await supabase.from('programs').select('id, name');
-      
       const logbookInserts = [];
       const unmatchedExercises = [];
-      
+
       for (const set of payload.sets) {
-        const exRow = allExercises.find(e => e.exercise_name.toLowerCase() === (set.exercise || '').toLowerCase()); // CHANGED
-        const progRow = allPrograms.find(p => p.name.toLowerCase() === (set.program || '').toLowerCase());
+        const exRow = exByName[(set.exercise || '').toLowerCase()];
+        const progRow = progByName[(set.program || '').toLowerCase()];
         
         // Never silently drop an exercise: track it so the caller can
         // tell the athlete and coach exactly what failed to resolve.
@@ -1835,38 +1871,53 @@ export const saveSession = async (payload) => {
         saveWarnings = ['Not found in the exercise library: ' + [...new Set(unmatchedExercises)].join(', ')];
       }
 
-      // === 1RM AUTO-CAPTURE (Epley, direction A) ===
+      // === 1RM AUTO-CAPTURE (Epley, direction A) — batched (v1.14.3, SE1) ===
       // Only sets prescribed at 100% intensity may write a 1RM:
       // est1RM = weight x (1 + 0.0333 x reps). Sub-max sets (80/90/95%)
       // never touch the max. Saved only when it beats the athlete's
       // current latest 1RM for that exercise (protects coach-entered maxes).
+      // The old loop did a maxes SELECT + INSERT PER SET — a full-body
+      // program meant 40+ sequential round-trips and a save that looked
+      // jammed on mobile latency. Now the best estimate per exercise is
+      // computed in memory, then ONE maxes read + ONE bulk insert. Same end
+      // state: the strongest 100% set per exercise wins.
       try {
-        const capSets = payload.sets.filter(s => {
+        const bestByEx = {};
+        for (const s of payload.sets) {
           const pct = parseFloat(String(s.intensity || '').replace('%', ''));
-          return pct === 100 && parseFloat(s.weight) > 0;
-        });
-        for (const s of capSets) {
-          const exRow = allExercises.find(e => e.exercise_name.toLowerCase() === (s.exercise || '').toLowerCase());
+          if (pct !== 100 || !(parseFloat(s.weight) > 0)) continue;
+          const exRow = exByName[(s.exercise || '').toLowerCase()];
           if (!exRow) continue;
           const repsNum = parseFloat(String(s.reps)) || 0;
           if (repsNum <= 0) continue;
           const est1RM = parseFloat(s.weight) * (1 + 0.0333 * repsNum);
-          const { data: curMax } = await supabase
+          if (!bestByEx[exRow.id] || est1RM > bestByEx[exRow.id].est) {
+            bestByEx[exRow.id] = { exId: exRow.id, est: est1RM };
+          }
+        }
+        const capIds = Object.keys(bestByEx);
+        if (capIds.length > 0) {
+          const { data: curMaxes } = await supabase
             .from('athlete_maxes')
-            .select('one_rm_kg')
+            .select('exercise_id, one_rm_kg')
             .eq('athlete_id', athleteId)
-            .eq('exercise_id', exRow.id)
+            .in('exercise_id', capIds)
             .is('deleted_at', null)
-            .order('date', { ascending: false })
-            .limit(1);
-          const curVal = curMax && curMax.length > 0 ? Number(curMax[0].one_rm_kg) || 0 : 0;
-          if (est1RM <= curVal) continue;
-          await supabase.from('athlete_maxes').insert({
-            athlete_id: athleteId,
-            exercise_id: exRow.id,
-            date: payload.date || new Date().toISOString().split('T')[0],
-            one_rm_kg: Math.round(est1RM * 10) / 10
+            .order('date', { ascending: false });
+          const curByEx = {};
+          (curMaxes || []).forEach(m => {
+            if (!(m.exercise_id in curByEx)) curByEx[m.exercise_id] = Number(m.one_rm_kg) || 0;
           });
+          const maxDate = payload.date || new Date().toISOString().split('T')[0];
+          const maxInserts = capIds
+            .filter(id => bestByEx[id].est > (curByEx[id] || 0))
+            .map(id => ({
+              athlete_id: athleteId,
+              exercise_id: bestByEx[id].exId,
+              date: maxDate,
+              one_rm_kg: Math.round(bestByEx[id].est * 10) / 10
+            }));
+          if (maxInserts.length > 0) await supabase.from('athlete_maxes').insert(maxInserts);
         }
       } catch (maxErr) { console.warn('1RM auto-capture skipped:', maxErr); }
     }
