@@ -1037,7 +1037,7 @@ export default function ProgramViewer() {
         .superset-bracket { position: absolute; left: -4px; top: -8px; bottom: -8px; width: 8px; border-left: 3px solid #008ed3; border-top: 3px solid #008ed3; border-bottom: 3px solid #008ed3; border-radius: 4px 0 0 4px; }
         /* Rest timer lives bottom-LEFT (help button owns bottom-right) and
            the page bottom padding keeps the save button above the pill zone. */
-        .pv-floating-fab { position: fixed; bottom: 24px; left: 16px; background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); padding: 8px 16px; border-radius: 99px; display: flex; align-items: center; gap: 12px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25); z-index: 9999; transition: all 0.3s ease; }
+        .pv-floating-fab { position: fixed; bottom: 16px; left: 16px; background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); padding: 8px 16px; border-radius: 99px; display: flex; align-items: center; gap: 12px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25); z-index: 9999; transition: all 0.3s ease; }
         .pv-floating-fab.is-active { box-shadow: 0 8px 32px rgba(0, 142, 211, 0.2); border-color: rgba(0, 142, 211, 0.3); }
         .pv-floating-fab.is-bubble { padding: 0; width: 46px; height: 46px; border-radius: 50%; justify-content: center; gap: 0; opacity: 0.75; }
         .pv-floating-fab.is-bubble:hover { opacity: 1; }
