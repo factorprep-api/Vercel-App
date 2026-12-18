@@ -958,19 +958,19 @@ export default function ProgramViewer() {
                           <div className="pv-inputs" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                             <div className="pv-input-group">
                               <span className="pv-input-label">reps</span>
-                              {/* Numeric pad on mobile: the reps input was type="text", so tapping it opened the full text keyboard while the kg field (type="number") correctly opened a numeric pad. type="number" + inputMode="numeric" mirrors the kg field. Safe for time exercises too: their actuals live in the time/dist fields, and a bare number parses identically to "35s" everywhere the reps string is read. */}
+                              {/* Numeric pad on mobile: the reps input was type="text", so tapping it opened the full text keyboard while the kg field (type="number") correctly opened a numeric pad. type="number" + inputMode="numeric" mirrors the kg field. Safe for time exercises too: their actuals live in the time/dist fields, and a bare number parses identically to "35s" everywhere the reps string is read. The dist/time metric fields keep type="text" (targets like "400m" / "1:30" must stay enterable) but add inputMode="decimal" so the numeric pad opens by default on mobile; both parsers accept a bare number (parseDistance defaults the unit to m, parseTimeToSeconds to s), and Android's numeric layout still offers a switch back to letters. */}
                               <input type="number" min="0" inputMode="numeric" className="pv-input pv-input-text" placeholder={set.reps || '--'} value={input.reps || ''} onChange={e => handleInputChange(group.id, idx, 'reps', e.target.value)} />
                             </div>
                             {metrics.distance && (
                               <div className="pv-input-group">
                                 <span className="pv-input-label">dist</span>
-                                <input type="text" className={getInputClass(targetData, 'distance', targets.distance)} placeholder={targets.distance || (targetData.metric === 'distance' ? targetData.val : '--')} value={input.dist || ''} onChange={e => handleInputChange(group.id, idx, 'dist', e.target.value)} />
+                                <input type="text" inputMode="decimal" className={getInputClass(targetData, 'distance', targets.distance)} placeholder={targets.distance || (targetData.metric === 'distance' ? targetData.val : '--')} value={input.dist || ''} onChange={e => handleInputChange(group.id, idx, 'dist', e.target.value)} />
                               </div>
                             )}
                             {metrics.time && (
                               <div className="pv-input-group">
                                 <span className="pv-input-label">time</span>
-                                <input type="text" className={getInputClass(targetData, 'time', targets.time)} placeholder={targets.time || (targetData.metric === 'time' ? targetData.val : '--')} value={input.time || ''} onChange={e => handleInputChange(group.id, idx, 'time', e.target.value)} />
+                                <input type="text" inputMode="decimal" className={getInputClass(targetData, 'time', targets.time)} placeholder={targets.time || (targetData.metric === 'time' ? targetData.val : '--')} value={input.time || ''} onChange={e => handleInputChange(group.id, idx, 'time', e.target.value)} />
                               </div>
                             )}
                             {metrics.weight && (
