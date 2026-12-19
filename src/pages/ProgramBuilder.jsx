@@ -185,8 +185,17 @@ export default function ProgramBuilder() {
 
   const filteredExercises = useMemo(() => {
     if (!form.exercise.trim()) return exerciseList.slice(0, 50);
-    const tokens = form.exercise.toLowerCase().split(/\s+/);
-    return exerciseList.filter(ex => tokens.every(t => ex.toLowerCase().includes(t))).slice(0, 50);
+    // Word-start matching: every query token must be the PREFIX of some word
+    // in the exercise name. Both sides tokenize on non-alphanumerics (so a
+    // "push-up" query still matches "Push Up", and ".v"-suffixed names keep
+    // the suffix in their selectable name — matching never alters names).
+    // This replaces raw substring matching, which let "back row" hit names
+    // like "Back Squat Na-rrow Stance" ("rrow" contains "row").
+    const tokens = form.exercise.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return exerciseList.filter(ex => {
+      const words = ex.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      return tokens.every(t => words.some(w => w.startsWith(t)));
+    }).slice(0, 50);
   }, [form.exercise, exerciseList]);
 
   const uniqueProgramNames = useMemo(() => {
@@ -199,12 +208,15 @@ export default function ProgramBuilder() {
   }, [programs, coachEmail]);
 
   // Same search behavior as the exercise library selector: multi-token,
-  // case-insensitive "contains all" matching, capped at 50 results so the
-  // dropdown stays navigable even when the program library grows large.
+  // case-insensitive word-start "matches all" matching, capped at 50 results
+  // so the dropdown stays navigable even when the program library grows large.
   const filteredProgramNames = useMemo(() => {
     if (!loadProgramName.trim()) return uniqueProgramNames.slice(0, 50);
-    const tokens = loadProgramName.toLowerCase().split(/\s+/);
-    return uniqueProgramNames.filter(p => tokens.every(t => p.toLowerCase().includes(t))).slice(0, 50);
+    const tokens = loadProgramName.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return uniqueProgramNames.filter(p => {
+      const words = p.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      return tokens.every(t => words.some(w => w.startsWith(t)));
+    }).slice(0, 50);
   }, [loadProgramName, uniqueProgramNames]);
 
   function showToast(message, isError = false) {

@@ -286,11 +286,16 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
 
   const currentDataset = useMemo(() => {
     if (debouncedQuery.length >= 2) {
-      const tokens = debouncedQuery.toLowerCase().split(/\s+/);
+      // Word-start matching (same as the Program Builder selectors): each
+      // token must start some word in the exercise name OR the muscle
+      // category. Replaces raw substring matching, which let "back row" hit
+      // "Na-rrow"-style names (e.g. Back Squat Narrow Stance) because
+      // "rrow" contains "row". Tokenizing on non-alphanumerics keeps
+      // hyphenated queries working and never alters the names themselves.
+      const tokens = debouncedQuery.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
       const filtered = filteredForView.filter(ex => {
-        const n = ex.name.toLowerCase();
-        const m = (ex.muscle || '').toLowerCase();
-        return tokens.every(t => n.includes(t) || m.includes(t));
+        const words = (ex.name + ' ' + (ex.muscle || '')).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+        return tokens.every(t => words.some(w => w.startsWith(t)));
       });
       return buildGrouped(filtered);
     }
