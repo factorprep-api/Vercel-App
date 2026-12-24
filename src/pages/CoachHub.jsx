@@ -15,7 +15,7 @@ export default function CoachHub() {
 
     const cards = [
     { title: 'Program Builder', desc: 'Create and edit training programs', icon: Wrench, path: '/program-builder', color: '#008ed3', bgImage: '/program-builder-card.png' },
-    { title: 'Program Library', desc: 'View and manage all saved programs', icon: BookOpen, path: '/program-library', color: '#2e7d32', bgImage: '/program-library-card.png' },
+    { title: 'Program Library', desc: 'View and manage programs', icon: BookOpen, path: '/program-library', color: '#2e7d32', bgImage: '/program-library-card.png' },
     { title: 'Coach Results', desc: 'View athlete progress', icon: BarChart2, path: '/coach-results', color: '#005d8a', bgImage: '/coach-results-card.png' },
     { title: 'Team Schedule', desc: 'Manage loads & ACWR', icon: Activity, path: '/coach-schedule', color: '#f59e0b', bgImage: '/team-schedule-card.png' },
     { title: 'Exercise Library', desc: 'Search all exercise videos', icon: Dumbbell, path: '/exercise-library?viewMode=coach', color: '#d3ca17', bgImage: '/exercise-library-card-v2.png' },
