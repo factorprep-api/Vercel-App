@@ -762,7 +762,7 @@ export default function ProgramLibrary() {
                       return (
                         <>
                           <p className="pl-selection-count">{visible.length} active assignment(s) across {athletes.length} athlete(s)</p>
-                          <div className="pl-panel-list" style={{ maxHeight: 300 }}>
+                          <div className="pl-panel-list" style={{ maxHeight: 480 }}>
                             {athletes.map(name => (
                               <div key={name} style={{ marginBottom: 12 }}>
                                 <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', padding: '6px 10px' }}>{name}</div>

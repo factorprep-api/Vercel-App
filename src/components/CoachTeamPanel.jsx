@@ -178,23 +178,10 @@ export default function CoachTeamPanel({ coachName }) {
   const myTeamIds = new Set(teams.map(t => t.id));
   const myPending = pending.filter(p => myTeamIds.has(p.requested_team_id));
 
-  // Idle strip: nothing pending and not expanded -> one quiet line. The
-  // moment a pending signup arrives (or "manage" is tapped) the full card
-  // returns. Never a forced popup sitting on the hub all day.
-  if (!expanded && myPending.length === 0) {
-    const names = teams.map(t => t.name).join(', ');
-    return (
-      <div style={{ ...cardStyle, padding: '10px 16px' }}>
-        <p style={{ margin: 0, fontSize: 14, color: '#333' }}>
-          ✓ <strong>{names}</strong> set up — no pending signups.{' '}
-          <button onClick={() => setExpanded(true)} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: 14, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
-            manage
-          </button>
-        </p>
-        {msg && <p style={{ margin: '6px 0 0', fontSize: 13, color: msg.error ? '#dc2626' : '#2e7d32' }}>{msg.text}</p>}
-      </div>
-    );
-  }
+  // Idle: nothing pending and not expanded -> NO UI at all. The card only
+  // takes space when there is something to do (pending signups), per the
+  // owner's call. Rename stays reachable whenever the card is open.
+  if (!expanded && myPending.length === 0) return null;
 
   return (
     <div style={cardStyle}>
