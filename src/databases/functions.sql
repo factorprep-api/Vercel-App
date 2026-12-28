@@ -1,5 +1,8 @@
 -- =====================================================================
 -- Helper Functions — Exercise/Team Management App
+-- Version: v1.15.0 (protect_athlete_admin_fields admits the team-coach
+-- anchor for approve_team_request — coach_team_signups_v1.15.0.sql mirrors
+-- it for existing DBs)
 -- Version: v1.10.1 (approve_club_request (17) + shop-admin bypass in
 -- (5) — signup_club_requests_v1.10.1.sql mirrors them for existing DBs)
 -- Source: pg_proc dump from production
@@ -73,6 +76,16 @@ begin
       select 1 from public.club_memberships
       where user_id = (select auth.uid()) and role = 'admin'
     ) then
+      -- v1.15.0: a team coach anchoring an athlete into THEIR team's club
+      -- (the approve_team_request flow) is legitimate.
+      if exists (
+        select 1 from public.team_memberships tm
+        join public.teams t on t.id = tm.team_id
+        where tm.user_id = (select auth.uid())
+          and t.club_id = new.primary_club_id
+      ) then
+        return new;
+      end if;
       raise exception 'role and primary_club_id are admin-controlled fields.';
     end if;
   end if;

@@ -2,11 +2,12 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import ShopPill from '../components/ShopPill';
 import HelpButton from '../components/HelpButton';
+import CoachTeamPanel from '../components/CoachTeamPanel';
 import { Wrench, BookOpen, Dumbbell, Pencil, BarChart2, User, Activity } from 'lucide-react';
 
 export default function CoachHub() {
   const navigate = useNavigate();
-  const { athleteName, isLoading: authLoading } = useAuth();
+  const { athleteName, role, isLoading: authLoading } = useAuth();
   if (authLoading) return (
     <div style={{ fontFamily: '"Roboto Flex", sans-serif', display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', backgroundColor: '#f8fafc' }}>
       <p>Loading...</p>
@@ -30,6 +31,10 @@ export default function CoachHub() {
         <h1 className="hub-title-mobile" style={{ fontSize: '28px', color: '#333', margin: '0', marginBottom: '4px' }}>Coach Hub</h1>
         <p className="hub-welcome" style={{ color: '#666', fontSize: '15px' }}>Welcome, {athleteName || 'Coach'}</p>
       </div>
+
+      {/* v1.15.0: self-coaching vs team choice, team rename, and the coach's
+          pending-signup approvals — rendered only for coach accounts. */}
+      {role === 'coach' && <CoachTeamPanel coachName={athleteName} />}
 
       <div className="hub-cards" style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '16px' }}>
         {cards.map((card, i) => (

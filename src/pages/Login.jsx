@@ -27,14 +27,24 @@ export default function Login() {
   const [waiverAccepted, setWaiverAccepted] = useState(false);
   // v1.10.1: club picker at signup — pending signups surface to that
   // club's admins in Manage Shop for one-click approval.
+  // v1.15.0: the picker also lists TEAMS — a signup can request a coach's
+  // team (approved by that coach from the Coach Hub) or a plain club.
   const [clubs, setClubs] = useState([]);
-  const [requestedClub, setRequestedClub] = useState('');
+  const [teams, setTeams] = useState([]);
+  // One select drives both: 'team:<uuid>' | 'club:<uuid>' | '' (individual)
+  const [signupTarget, setSignupTarget] = useState('');
 
   useEffect(() => {
     if (!isSignUp) return;
     let dead = false;
     supabase.from('clubs').select('id, name').order('name')
       .then(({ data }) => { if (!dead && data) setClubs(data); });
+    supabase.from('teams').select('id, name, clubs(name)').order('name')
+      .then(({ data }) => {
+        if (!dead && data) {
+          setTeams((data || []).map(t => ({ ...t, club_name: t.clubs ? t.clubs.name : null })));
+        }
+      });
     return () => { dead = true; };
   }, [isSignUp]);
 
@@ -65,7 +75,10 @@ export default function Login() {
 
         if (signUpError) throw signUpError;
 
-        createAthlete({ email, name, requestedClubId: requestedClub || null })
+        const requestedTeamId = signupTarget.startsWith('team:') ? signupTarget.slice(5) : null;
+        const requestedClubId = signupTarget.startsWith('club:') ? signupTarget.slice(5) : null;
+
+        createAthlete({ email, name, requestedClubId, requestedTeamId })
           .then(result => console.log('Sheets sync result:', result))
           .catch(err => console.error('Background Sheets sync failed:', err));
 
@@ -164,12 +177,25 @@ export default function Login() {
 
               {isSignUp && (
                 <div style={{ marginBottom: '20px' }}>
-                  <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#555', fontSize: '14px' }}>Club</label>
-                  <select value={requestedClub} onChange={(e) => setRequestedClub(e.target.value)} style={{ width: '100%', padding: '12px', border: '2px solid #ddd', borderRadius: '6px', fontSize: '16px', boxSizing: 'border-box', background: 'white' }}>
-                    <option value="">— no club (individual) —</option>
-                    {clubs.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#555', fontSize: '14px' }}>Team or Club</label>
+                  <select value={signupTarget} onChange={(e) => setSignupTarget(e.target.value)} style={{ width: '100%', padding: '12px', border: '2px solid #ddd', borderRadius: '6px', fontSize: '16px', boxSizing: 'border-box', background: 'white' }}>
+                    <option value="">— no team (individual) —</option>
+                    {teams.length > 0 && (
+                      <optgroup label="Teams">
+                        {teams.map(t => (
+                          <option key={t.id} value={`team:${t.id}`}>
+                            {t.name}{t.club_name ? ` · ${t.club_name}` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {clubs.length > 0 && (
+                      <optgroup label="Clubs">
+                        {clubs.map(c => <option key={c.id} value={`club:${c.id}`}>{c.name}</option>)}
+                      </optgroup>
+                    )}
                   </select>
-                  <p style={{ margin: '6px 0 0', fontSize: 12, color: '#888' }}>Your club admin approves new members — no email needed.</p>
+                  <p style={{ margin: '6px 0 0', fontSize: 12, color: '#888' }}>Your team's coach or club admin approves new members — no email needed.</p>
                 </div>
               )}
 

@@ -1669,17 +1669,21 @@ export const getLastLoggedWeight = async (athleteName, exerciseName) => {
 // athletes row: invisible to every admin screen and unmatchable by the
 // Paddle webhook. RLS permits self-inserts (athletes_insert: user_id =
 // auth.uid(), no club, athlete role) — this call now actually writes it.
-export const createAthlete = async ({ email, name, requestedClubId = null }) => {
+export const createAthlete = async ({ email, name, requestedClubId = null, requestedTeamId = null }) => {
   try {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return { status: 'Error', message: 'Not signed in' };
+    // v1.15.0: request fields are only set when provided — the upsert on
+    // conflict updates every listed column, so sending nulls could wipe an
+    // existing pending club/team request on a re-run.
     const row = {
       user_id: user.id,
       name: name || email.split('@')[0],
       email: email.toLowerCase().trim(),
-      role: 'athlete',
-      requested_club_id: requestedClubId || null
+      role: 'athlete'
     };
+    if (requestedClubId) row.requested_club_id = requestedClubId;
+    if (requestedTeamId) row.requested_team_id = requestedTeamId;
     const { error } = await supabase.from('athletes').upsert(row, { onConflict: 'user_id' });
     if (error) return { status: 'Error', message: error.message };
     return { status: 'Success' };
@@ -2839,6 +2843,94 @@ export const adminApproveClubRequest = async (athleteId, clubId = null) => {
   } catch (err) { return { error: err.message }; }
 };
 
+// =====================================================================
+// v1.15.0 — COACH TEAMS: self-serve team signup pathway
+// =====================================================================
+
+// The signup picker lists every team (teams_signup_select = read-all, same
+// as clubs_signup_select). Coach teams created from the Coach Hub land in
+// the system 'FactorPrep Coach Teams' club; POA clubs' teams appear here
+// automatically too.
+export const listSignupTeams = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('teams')
+      .select('id, name, club_id, clubs(name)')
+      .order('name', { ascending: true });
+    if (error) return { teams: [], error: error.message };
+    return { teams: (data || []).map(t => ({ ...t, club_name: t.clubs ? t.clubs.name : null })), error: null };
+  } catch (err) { return { teams: [], error: err.message }; }
+};
+
+// The signed-in coach's own teams (tm_select admits user_id = auth.uid();
+// left_at null filters out any historic departures).
+export const listMyCoachTeams = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('team_memberships')
+      .select('team_id, teams(id, name, club_id, clubs(name))')
+      .is('left_at', null);
+    if (error) return { teams: [], error: error.message };
+    return { teams: (data || []).map(m => ({
+      ...m.teams,
+      club_name: m.teams && m.teams.clubs ? m.teams.clubs.name : null
+    })), error: null };
+  } catch (err) { return { teams: [], error: err.message }; }
+};
+
+// Create (idempotently) the coach's auto team. SECURITY DEFINER RPC
+// validates the coaching role and inserts the team_memberships row — the
+// coach has no direct teams_insert rights.
+export const createCoachTeam = async (name) => {
+  try {
+    const { data, error } = await supabase.rpc('create_coach_team', { p_name: name });
+    if (error) return { teamId: null, error: error.message };
+    return { teamId: data, error: null };
+  } catch (err) { return { teamId: null, error: err.message }; }
+};
+
+// Rename my team (teams_update admits the team coach since v1.15.0).
+// Requests are stored by team id, so renaming never orphans a pending
+// signup.
+export const renameCoachTeam = async (teamId, name) => {
+  try {
+    const { error } = await supabase
+      .from('teams')
+      .update({ name: String(name || '').trim() })
+      .eq('id', teamId);
+    return { error: error ? error.message : null };
+  } catch (err) { return { error: err.message }; }
+};
+
+// Pending signups that requested a team. RLS shows me only requests aimed
+// at teams I coach (plus whatever club-admin/shop-admin visibility I have —
+// the caller filters to my own teams anyway).
+export const listTeamPendingSignups = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('athletes')
+      .select('id, name, email, role, requested_team_id, created_at, teams!athletes_requested_team_id_fkey(name)')
+      .is('primary_club_id', null)
+      .not('requested_team_id', 'is', null)
+      .order('created_at', { ascending: true });
+    if (error) return { pending: [], error: error.message };
+    return { pending: (data || []).map(p => ({
+      ...p,
+      requested_team_name: p.teams ? p.teams.name : null
+    })), error: null };
+  } catch (err) { return { pending: [], error: err.message }; }
+};
+
+// One-click approve on the Coach Hub: anchors the signup into their
+// requested team's club + adds the team membership (the RPC validates
+// team coach / club admin / shop admin).
+export const approveTeamRequest = async (athleteId) => {
+  try {
+    const { data, error } = await supabase.rpc('approve_team_request', { p_athlete_id: athleteId });
+    return { result: data, error: error ? error.message : null };
+  } catch (err) { return { error: err.message }; }
+};
+
 export const adminListAthletes = async () => {
   try {
     const { data, error } = await supabase
@@ -3533,6 +3625,8 @@ const api = {
   fetchMessagingThreads, fetchThreadMessages, replyToThread,
   staffMessageAthlete, staffMessageMany, staffBroadcast, athleteMessageStaff,
   markThreadRead, fetchMessagingRoster, fetchMessagingStaff, countUnreadThreads,
-  fetchVisibleAssignments, archiveAssignments
+  fetchVisibleAssignments, archiveAssignments,
+  listSignupTeams, listMyCoachTeams, createCoachTeam, renameCoachTeam,
+  listTeamPendingSignups, approveTeamRequest
 };
 export default api;

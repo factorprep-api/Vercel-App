@@ -12,6 +12,17 @@ import './program-library.css';
 // client bundle.
 // ==========================================
 
+// v1.15.0: translate the known assignment-failure causes into the action
+// that fixes them; anything else passes through verbatim so no error is
+// ever a dead-end "Assignment failed" again.
+function explainAssignError(message) {
+  const raw = String(message || 'Unknown error');
+  if (/row-level security/i.test(raw)) {
+    return 'Assignment blocked: the selected athlete has not been approved into a team or club yet. Approve them first (Coach Hub pending signups, or Manage Shop → Teams & Signups), then assign again.';
+  }
+  return `Assignment failed: ${raw}`;
+}
+
 export default function ProgramLibrary() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -285,11 +296,17 @@ export default function ProgramLibrary() {
         setAssignModalOpen(false);
         setAssignAthletes(new Set());
         setAssignPrograms([]);
+      } else if (res.rowsUpdated === 0) {
+        // Success but nothing written — usually a name/selection mismatch
+        // after a roster change. Tell the user exactly that.
+        showToast('Assignment failed: no matching athletes were found for the selection. Refresh the page and try again.', true);
       } else {
-        showToast('Assignment failed', true);
+        // v1.15.0: never swallow the real reason. The database error is in
+        // res.message; translate the known one into the action that fixes it.
+        showToast(explainAssignError(res.message), true);
       }
-    } catch {
-      showToast('Network error', true);
+    } catch (err) {
+      showToast(`Network error: ${err && err.message ? err.message : 'request failed'}`, true);
     }
     setBulkAssigning(false);
   }

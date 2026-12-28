@@ -1,5 +1,9 @@
 -- =====================================================================
 -- RLS Policies — Exercise/Team Management App
+-- Version: v1.15.0 (coach teams: athletes_select admits the coach of the
+-- requested team for pending signups; teams_update lets a team coach rename
+-- their own team; teams_signup_select mirrors clubs_signup_select.
+-- coach_team_signups_v1.15.0.sql mirrors these for existing DBs)
 -- Version: v1.10.1 (pending-signup visibility: athletes_select admits
 -- admins of the requested club + the shop admin for unanchored signups;
 -- clubs_signup_select lets the signup form offer the club picker.
@@ -25,26 +29,38 @@ create policy asg_write on public.assignments for all
     exists (select 1 from programs p
             where p.id = assignments.program_id
               and p.owner_user_id = auth.uid())
-    and (exists (select 1 from athlete_team_memberships m
+    and (
+      -- v1.15.0: self-assignment — a coach may always run their OWN program
+      -- on THEMSELVES (self-coaching needs no team and no club)
+      exists (select 1 from athletes a
+              where a.id = assignments.athlete_id
+                and a.user_id = auth.uid())
+      or exists (select 1 from athlete_team_memberships m
                  where m.athlete_id = assignments.athlete_id
                    and user_is_team_coach(m.team_id))
       or exists (select 1 from athletes a
                  join club_memberships cm on cm.club_id = a.primary_club_id
                  where a.id = assignments.athlete_id
                    and cm.user_id = auth.uid()
-                   and cm.role = 'admin'))
+                   and cm.role = 'admin')
+    )
   ) with check (
     exists (select 1 from programs p
             where p.id = assignments.program_id
               and p.owner_user_id = auth.uid())
-    and (exists (select 1 from athlete_team_memberships m
+    and (
+      exists (select 1 from athletes a
+              where a.id = assignments.athlete_id
+                and a.user_id = auth.uid())
+      or exists (select 1 from athlete_team_memberships m
                  where m.athlete_id = assignments.athlete_id
                    and user_is_team_coach(m.team_id))
       or exists (select 1 from athletes a
                  join club_memberships cm on cm.club_id = a.primary_club_id
                  where a.id = assignments.athlete_id
                    and cm.user_id = auth.uid()
-                   and cm.role = 'admin'))
+                   and cm.role = 'admin')
+    )
   );
 
 -- athlete_maxes
@@ -132,6 +148,10 @@ create policy athletes_select on public.athletes for select
     -- v1.10.1: pending club requests — admins of the requested club
     or (primary_club_id is null
         and requested_club_id in (select get_user_admin_club_ids()))
+    -- v1.15.0: pending team requests — the coach of the requested team
+    or (primary_club_id is null
+        and requested_team_id in (select team_id from team_memberships
+                                  where user_id = (select auth.uid())))
     -- v1.10.1: safety net — the shop admin sees any unanchored signup
     or (primary_club_id is null and is_shop_admin())
   );
@@ -507,8 +527,14 @@ create policy teams_select on public.teams for select
   );
 
 create policy teams_update on public.teams for update
-  using (club_id in (select get_user_admin_club_ids()))
-  with check (club_id in (select get_user_admin_club_ids()));
+  using (
+    club_id in (select get_user_admin_club_ids())
+    or user_is_team_coach(id)   -- v1.15.0: rename their own auto team
+  )
+  with check (
+    club_id in (select get_user_admin_club_ids())
+    or user_is_team_coach(id)
+  );
 
 -- wellness_logs
 create policy wl_delete on public.wellness_logs for delete
