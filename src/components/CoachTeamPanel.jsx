@@ -30,6 +30,9 @@ export default function CoachTeamPanel({ coachName }) {
   const [renameValue, setRenameValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null); // { text, error }
+  // v1.15.1: the full card only takes space when it has something to do —
+  // collapsed to a one-line strip when idle, auto-expanded on pending signups.
+  const [expanded, setExpanded] = useState(false);
 
   const load = useCallback(async () => {
     const res = await listMyCoachTeams();
@@ -44,6 +47,13 @@ export default function CoachTeamPanel({ coachName }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // Auto-expand while attention is needed; idle visits collapse to the strip.
+  useEffect(() => {
+    if (!teams || teams.length === 0) return;
+    const ids = new Set(teams.map(t => t.id));
+    if ((pending || []).some(p => ids.has(p.requested_team_id))) setExpanded(true);
+  }, [pending, teams]);
+
   const handleCreateTeam = async () => {
     setBusy(true); setMsg(null);
     const res = await createCoachTeam(teamName);
@@ -53,6 +63,9 @@ export default function CoachTeamPanel({ coachName }) {
       localStorage.removeItem(DISMISS_KEY);
       setDismissed(false);
       setMode('idle');
+      // After creating, keep the full card open so the rename is right there;
+      // the next idle visit collapses to the strip.
+      setExpanded(true);
       setMsg({ text: 'Team created. Athletes can now select it when they sign up.' });
       await load();
     }
@@ -72,6 +85,9 @@ export default function CoachTeamPanel({ coachName }) {
       setMsg({ text: res.error, error: true });
     } else {
       setRenamingId(null);
+      // Rename done — the big card leaves the screen (strip carries the new
+      // name and the confirmation), exactly the UX the owner asked for.
+      setExpanded(false);
       await load();
     }
     setBusy(false);
@@ -161,6 +177,24 @@ export default function CoachTeamPanel({ coachName }) {
   // ---- Has team(s): rename + pending approvals ----
   const myTeamIds = new Set(teams.map(t => t.id));
   const myPending = pending.filter(p => myTeamIds.has(p.requested_team_id));
+
+  // Idle strip: nothing pending and not expanded -> one quiet line. The
+  // moment a pending signup arrives (or "manage" is tapped) the full card
+  // returns. Never a forced popup sitting on the hub all day.
+  if (!expanded && myPending.length === 0) {
+    const names = teams.map(t => t.name).join(', ');
+    return (
+      <div style={{ ...cardStyle, padding: '10px 16px' }}>
+        <p style={{ margin: 0, fontSize: 14, color: '#333' }}>
+          ✓ <strong>{names}</strong> set up — no pending signups.{' '}
+          <button onClick={() => setExpanded(true)} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: 14, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
+            manage
+          </button>
+        </p>
+        {msg && <p style={{ margin: '6px 0 0', fontSize: 13, color: msg.error ? '#dc2626' : '#2e7d32' }}>{msg.text}</p>}
+      </div>
+    );
+  }
 
   return (
     <div style={cardStyle}>
