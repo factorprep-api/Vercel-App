@@ -48,6 +48,11 @@ export default function ProgramLibrary() {
   const [removeAssignments, setRemoveAssignments] = useState([]);   // active assignments of selected athletes
   const [removeSelected, setRemoveSelected] = useState(new Set());  // keys: `${athleteId}|${programId}`
   const [removeLoading, setRemoveLoading] = useState(false);
+  // v1.15.2: read-only "Assignments" mode — the whole roster's active
+  // assignments in one place (Assign = give, Remove = take away, View = see).
+  const [viewAssignments, setViewAssignments] = useState([]);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewSearch, setViewSearch] = useState('');
   const [removing, setRemoving] = useState(false);
 
   // v1.11.3: admin authority from the database (is_shop_admin RPC).
@@ -349,6 +354,23 @@ export default function ProgramLibrary() {
     }
   }, [assignModalOpen, assignMode, selectedRemoveNames]);
 
+  // v1.15.2: "Assignments" mode — fetch every active assignment the coach
+  // can see (fetchVisibleAssignments covers the whole visible roster).
+  useEffect(() => {
+    if (assignModalOpen && assignMode === 'view') {
+      let cancelled = false;
+      (async () => {
+        setViewLoading(true);
+        const { assignments: list, error } = await fetchVisibleAssignments();
+        if (cancelled) return;
+        setViewLoading(false);
+        if (error) { showToast('Could not load assignments', true); return; }
+        setViewAssignments(list);
+      })();
+      return () => { cancelled = true; };
+    }
+  }, [assignModalOpen, assignMode]);
+
   function toggleRemoveSelection(a) {
     const key = a.athleteId + '|' + a.programId;
     setRemoveSelected(prev => {
@@ -480,6 +502,7 @@ export default function ProgramLibrary() {
             setAthleteSearch('');
             setProgramSearch('');
             setRemoveSearch('');
+            setViewSearch('');
             setAssignModalOpen(true);
           }}>
             <UserPlus size={16} /> Assign
@@ -573,7 +596,7 @@ export default function ProgramLibrary() {
         <div className="pl-assign-modal" onClick={() => setAssignModalOpen(false)}>
           <div className="pl-assign-content" onClick={e => e.stopPropagation()}>
             <div className="pl-assign-header">
-              <h3 className="pl-assign-title">{assignMode === 'remove' ? 'Remove Programs From Athletes' : 'Assign Programs To Athletes'}</h3>
+              <h3 className="pl-assign-title">{assignMode === 'remove' ? 'Remove Programs From Athletes' : assignMode === 'view' ? 'Program Assignments' : 'Assign Programs To Athletes'}</h3>
               <button className="pl-assign-close" onClick={() => setAssignModalOpen(false)}><X size={24} /></button>
             </div>
 
@@ -591,8 +614,15 @@ export default function ProgramLibrary() {
               >
                 Remove
               </button>
+              <button
+                className={`pl-privacy-tab ${assignMode === 'view' ? 'active' : ''}`}
+                onClick={() => setAssignMode('view')}
+              >
+                Assignments
+              </button>
             </div>
 
+            {assignMode !== 'view' && (
             <div className="pl-assign-step">
               <h4>Step 1: Select Athlete(s)</h4>
               <div className="pl-select-panel">
@@ -624,9 +654,12 @@ export default function ProgramLibrary() {
               </div>
               <p className="pl-selection-count">{assignAthletes.size} athlete(s) selected</p>
             </div>
+            )}
 
             <div className="pl-assign-step">
+              {assignMode !== 'view' && (
               <h4>{assignMode === 'remove' ? 'Step 2: Select Program Assignment(s) To Remove' : 'Step 2: Select Program(s)'}</h4>
+              )}
               {assignMode === 'remove' ? (
                 removeLoading ? (
                   <p style={{ padding: 12, color: '#888', textAlign: 'center' }}>Loading assignments…</p>
@@ -689,6 +722,68 @@ export default function ProgramLibrary() {
                     </div>
                   </div>
                 )
+              ) : assignMode === 'view' ? (
+                viewLoading ? (
+                  <p style={{ padding: 12, color: '#888', textAlign: 'center' }}>Loading assignments…</p>
+                ) : (
+                  <div className="pl-select-panel">
+                    <div className="pl-panel-search-row">
+                      <Search size={15} className="pl-athlete-search-icon" />
+                      <input
+                        type="text"
+                        className="pl-panel-search-input"
+                        value={viewSearch}
+                        onChange={e => setViewSearch(e.target.value)}
+                        placeholder="Search athletes or programs..."
+                        autoComplete="off"
+                      />
+                    </div>
+                    {(() => {
+                      // Same multi-token search behavior as the other panels.
+                      const tokens = viewSearch.toLowerCase().split(/\s+/).filter(Boolean);
+                      const matchesSearch = a => tokens.every(t =>
+                        a.programName.toLowerCase().includes(t) || a.athleteName.toLowerCase().includes(t));
+                      const visible = viewAssignments.filter(matchesSearch);
+                      if (visible.length === 0) {
+                        return <p style={{ padding: 16, color: '#888', textAlign: 'center' }}>
+                          {viewAssignments.length === 0
+                            ? 'No active assignments right now.'
+                            : 'No matches found.'}
+                        </p>;
+                      }
+                      // Group per athlete, alphabetical — same layout as the
+                      // Remove tab, minus the checkboxes (read-only overview).
+                      const byAthlete = {};
+                      visible.forEach(a => {
+                        if (!byAthlete[a.athleteName]) byAthlete[a.athleteName] = [];
+                        byAthlete[a.athleteName].push(a);
+                      });
+                      const athletes = Object.keys(byAthlete).sort((x, y) => x.localeCompare(y));
+                      return (
+                        <>
+                          <p className="pl-selection-count">{visible.length} active assignment(s) across {athletes.length} athlete(s)</p>
+                          <div className="pl-panel-list" style={{ maxHeight: 300 }}>
+                            {athletes.map(name => (
+                              <div key={name} style={{ marginBottom: 12 }}>
+                                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a', padding: '6px 10px' }}>{name}</div>
+                                {byAthlete[name].map(a => (
+                                  <div key={a.assignmentId} className="pl-athlete-item" style={{ cursor: 'default' }}>
+                                    <span className="pl-athlete-name" style={{ fontWeight: 400 }}>
+                                      {a.programName}
+                                      <span style={{ fontSize: 11, color: '#94a3b8', marginLeft: 8 }}>
+                                        assigned {a.assignedAt ? new Date(a.assignedAt).toLocaleDateString() : ''}
+                                      </span>
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            ))}
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+                )
               ) : (
                 <>
                   <div className="pl-select-panel">
@@ -729,7 +824,7 @@ export default function ProgramLibrary() {
               )}
             </div>
 
-            {assignMode === 'assign' ? (
+            {assignMode !== 'view' && (assignMode === 'assign' ? (
               <button className="pl-assign-confirm-btn" onClick={handleBulkAssign} disabled={bulkAssigning}>
                 {bulkAssigning ? 'Assigning...' : `Assign to ${assignAthletes.size} Athlete(s)`}
               </button>
@@ -737,7 +832,7 @@ export default function ProgramLibrary() {
               <button className="pl-assign-confirm-btn" style={{ background: '#dc2626' }} onClick={handleRemoveAssignments} disabled={removing || removeSelected.size === 0}>
                 {removing ? 'Removing...' : `Remove ${removeSelected.size} Assignment(s)`}
               </button>
-            )}
+            ))}
           </div>
         </div>
       )}
