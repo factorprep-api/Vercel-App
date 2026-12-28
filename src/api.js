@@ -3561,7 +3561,7 @@ export const fetchVisibleAssignments = async () => {
   try {
     const { data, error } = await supabase
       .from('assignments')
-      .select('id, athlete_id, status, expires_at, assigned_at, athletes(name), programs(name)');
+      .select('id, athlete_id, program_id, status, expires_at, assigned_at, athletes(name), programs(name)');
     if (error) return { assignments: [], error: error.message };
     const now = Date.now();
     const active = (data || [])
