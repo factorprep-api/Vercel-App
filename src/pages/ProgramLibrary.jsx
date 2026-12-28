@@ -472,7 +472,16 @@ export default function ProgramLibrary() {
               Program Library
             </h2>
           </div>
-          <button className="pl-bulk-assign-btn" onClick={() => { setAssignMode('assign'); setAssignModalOpen(true); }}>
+          <button className="pl-bulk-assign-btn" onClick={() => {
+            // v1.15.1: a fresh popup every time — selections already clear on
+            // success; the search fields are the one value that survived
+            // close/reopen, so they reset on open.
+            setAssignMode('assign');
+            setAthleteSearch('');
+            setProgramSearch('');
+            setRemoveSearch('');
+            setAssignModalOpen(true);
+          }}>
             <UserPlus size={16} /> Assign
           </button>
         </div>
