@@ -180,7 +180,7 @@ export default function CoachTeamPanel({ coachName }) {
           ) : (
             <div style={{ display: 'flex', gap: 10, alignItems: 'baseline' }}>
               <h3 style={{ margin: 0, fontSize: 17, color: '#333' }}>{t.name}</h3>
-              {t.club_name && <span style={{ fontSize: 12, color: '#94a3b8' }}>{t.club_name}</span>}
+              {t.club_name && t.club_id !== '00000000-0000-0000-0000-0000000aa101' && <span style={{ fontSize: 12, color: '#94a3b8' }}>{t.club_name}</span>}
               <button onClick={() => { setRenamingId(t.id); setRenameValue(t.name); }} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: 13, cursor: 'pointer', textDecoration: 'underline', padding: 0 }}>
                 rename
               </button>

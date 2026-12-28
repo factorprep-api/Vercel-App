@@ -25,7 +25,7 @@ export default function Login() {
   const [showForgot, setShowForgot] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [waiverAccepted, setWaiverAccepted] = useState(false);
-  // v1.10.1: club picker at signup — pending signups surface to that
+  // v1.15.0: club picker at signup — pending signups surface to that
   // club's admins in Manage Shop for one-click approval.
   // v1.15.0: the picker also lists TEAMS — a signup can request a coach's
   // team (approved by that coach from the Coach Hub) or a plain club.
@@ -33,6 +33,9 @@ export default function Login() {
   const [teams, setTeams] = useState([]);
   // One select drives both: 'team:<uuid>' | 'club:<uuid>' | '' (individual)
   const [signupTarget, setSignupTarget] = useState('');
+  // Invisible plumbing: self-created coach teams live in this club, whose
+  // name is never shown to end users.
+  const SYSTEM_CLUB = '00000000-0000-0000-0000-0000000aa101';
 
   useEffect(() => {
     if (!isSignUp) return;
@@ -184,7 +187,7 @@ export default function Login() {
                       <optgroup label="Teams">
                         {teams.map(t => (
                           <option key={t.id} value={`team:${t.id}`}>
-                            {t.name}{t.club_name ? ` · ${t.club_name}` : ''}
+                            {t.name}{t.club_name && t.club_id !== SYSTEM_CLUB ? ` · ${t.club_name}` : ''}
                           </option>
                         ))}
                       </optgroup>
