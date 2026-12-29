@@ -92,25 +92,23 @@ function parseDistance(str) {
 }
 
 // Recall rule: the athlete's most recent logged set for this exercise,
-// preferring a set performed at the same reps AND prescribed intensity.
+// but ONLY when it exactly matches the prescribed reps AND intensity.
 // Returns the logged weight (kg) or 0 — NO formula is applied to history:
-// the Epley formula is only valid from a true 1RM.
+// the Epley formula is only valid from a true 1RM. There is deliberately
+// no loose "latest weight" fallback: a weight proven at 3 reps @ 90% is
+// not a safe suggestion for 8 reps @ 50%, so no exact match means no
+// suggestion (the field stays empty).
 function recallLogbookWeight(logbookByExercise, exerciseName, reps, intensity) {
   const entries = logbookByExercise[normalizeString(exerciseName)];
   if (!entries || entries.length === 0) return 0;
   const presReps = parseFloat(String(reps).replace('%', '')) || null;
   const presPct = parseFloat(String(intensity).replace('%', '')) || null;
-  let recalled = 0;
-  if (presReps && presPct) {
-    const match = entries.find(e => (parseFloat(e.wt) || 0) > 0
-      && (parseFloat(e.reps) || 0) === presReps && (parseFloat(e.intensity) || 0) === presPct);
-    if (match) recalled = parseFloat(match.wt);
-  }
-  if (!recalled) {
-    const latest = entries.find(e => (parseFloat(e.wt) || 0) > 0);
-    recalled = parseFloat(latest?.wt) || 0;
-  }
-  return recalled;
+  if (!presReps || !presPct) return 0;
+  // Entries arrive newest-first (logbook fetch is ordered created_at desc),
+  // so find() returns the MOST RECENT set matching the exact prescription.
+  const match = entries.find(e => (parseFloat(e.wt) || 0) > 0
+    && (parseFloat(e.reps) || 0) === presReps && (parseFloat(e.intensity) || 0) === presPct);
+  return match ? parseFloat(match.wt) : 0;
 }
 
 function calculateTargetLoad(libraryData, athleteMaxes, lastWeights, exerciseName, reps, intensity, logbookByExercise = {}) {
@@ -170,8 +168,9 @@ function calculateTargetLoad(libraryData, athleteMaxes, lastWeights, exerciseNam
       source = '1rm';
     } else {
       // No saved 1RM — recall the athlete's most recent proven weight for
-      // this exercise at the same reps and intensity. No Epley estimation
-      // of the max from history: that would produce unsafe loads.
+      // this exercise, but ONLY at the exact prescribed reps and intensity.
+      // No Epley estimation of the max from history: that would produce
+      // unsafe loads. No exact match -> no suggestion (field stays empty).
       const recalled = recallLogbookWeight(logbookByExercise, exerciseName, reps, intensity);
       if (recalled > 0) {
         targetVal = recalled;
@@ -180,7 +179,8 @@ function calculateTargetLoad(libraryData, athleteMaxes, lastWeights, exerciseNam
       }
     }
   } else {
-    // Standard exercises (no formula in the library) — same recall rule.
+    // Standard exercises (no formula in the library) — same exact-match
+    // recall rule.
     const recalled = recallLogbookWeight(logbookByExercise, exerciseName, reps, intensity);
     if (recalled > 0) {
       targetVal = recalled;
@@ -964,19 +964,19 @@ export default function ProgramViewer() {
                             {metrics.distance && (
                               <div className="pv-input-group">
                                 <span className="pv-input-label">dist</span>
-                                <input type="text" inputMode="decimal" className={getInputClass(targetData, 'distance', targets.distance)} placeholder={targets.distance || (targetData.metric === 'distance' ? targetData.val : '--')} value={input.dist || ''} onChange={e => handleInputChange(group.id, idx, 'dist', e.target.value)} />
+                                <input type="text" inputMode="decimal" className={getInputClass(targetData, 'distance', targets.distance)} placeholder={targets.distance || (targetData.metric === 'distance' && targetData.val ? targetData.val : '--')} value={input.dist || ''} onChange={e => handleInputChange(group.id, idx, 'dist', e.target.value)} />
                               </div>
                             )}
                             {metrics.time && (
                               <div className="pv-input-group">
                                 <span className="pv-input-label">time</span>
-                                <input type="text" inputMode="decimal" className={getInputClass(targetData, 'time', targets.time)} placeholder={targets.time || (targetData.metric === 'time' ? targetData.val : '--')} value={input.time || ''} onChange={e => handleInputChange(group.id, idx, 'time', e.target.value)} />
+                                <input type="text" inputMode="decimal" className={getInputClass(targetData, 'time', targets.time)} placeholder={targets.time || (targetData.metric === 'time' && targetData.val ? targetData.val : '--')} value={input.time || ''} onChange={e => handleInputChange(group.id, idx, 'time', e.target.value)} />
                               </div>
                             )}
                             {metrics.weight && (
                               <div className="pv-input-group">
                                 <span className="pv-input-label">kg</span>
-                                <input type="number" className={getInputClass(targetData, 'weight', targets.weight)} placeholder={parseFloat(targets.weight) || (targetData.metric === 'weight' ? targetData.val : '--')} value={input.wt || ''} onChange={e => handleInputChange(group.id, idx, 'wt', e.target.value)} />
+                                <input type="number" className={getInputClass(targetData, 'weight', targets.weight)} placeholder={parseFloat(targets.weight) || (targetData.metric === 'weight' && targetData.val ? targetData.val : '--')} value={input.wt || ''} onChange={e => handleInputChange(group.id, idx, 'wt', e.target.value)} />
                               </div>
                             )}
                           </div>
