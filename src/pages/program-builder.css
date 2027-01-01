@@ -417,12 +417,12 @@
   top: -3px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 4px;
+  padding: 3px 8px;
   background: #fff;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   color: #334155;
   cursor: pointer;
@@ -459,7 +459,7 @@
 }
 
 /* Soft category hint in the exercise dropdown */
-.pb-ex-cat { margin-left: 8px; font-size: 11px; font-weight: 400; color: #94a3b8; }
+.pb-ex-cat { margin-left: 12px; font-size: 11px; font-weight: 400; color: #94a3b8; white-space: nowrap; }
 
 /* ===== Exercise Edit Mode (right-click / long-press on a draft card) ===== */
 .pb-edit-banner {

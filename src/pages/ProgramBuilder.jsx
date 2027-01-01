@@ -791,6 +791,7 @@ export default function ProgramBuilder() {
           box-shadow: 0 4px 12px rgba(0,0,0,0.1);
         }
         .pb-custom-dropdown li {
+          display: flex; align-items: center; justify-content: space-between;
           padding: 10px 12px; cursor: pointer; border-bottom: 1px solid #f1f5f9; color: #0f172a;
         }
         .pb-custom-dropdown li:hover { background-color: #f8fafc; }
@@ -1045,7 +1046,7 @@ export default function ProgramBuilder() {
               onClick={importBasketQueue}
               title="Bring exercises picked in the Exercise Library basket into this draft"
             >
-              <ShoppingBasket size={14} /> Import Basket
+              <ShoppingBasket size={14} />Basket
               {basketQueueCount > 0 && <span className="pb-basket-badge">{basketQueueCount}</span>}
             </button>
           </div>
