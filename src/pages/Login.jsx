@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../supabase';
 import { createAthlete } from '../api';
+import TurnstileGate from '../components/TurnstileGate';
+import { isLeakedPasswordError, isEmailNotConfirmedError } from '../utils/authErrors';
 import { Eye, EyeOff } from 'lucide-react';
 
 const WAIVER_TEXT = `Assumption of Risk & Liability Waiver
@@ -25,6 +27,11 @@ export default function Login() {
   const [showForgot, setShowForgot] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [waiverAccepted, setWaiverAccepted] = useState(false);
+  // v1.16.0 security hardening: invisible Turnstile gate + email-confirmation
+  // and breached-password flows.
+  const captchaRef = useRef(null);
+  const [awaitConfirm, setAwaitConfirm] = useState(null); // email awaiting its confirmation link
+  const [leakAlert, setLeakAlert] = useState(false);      // chosen password found in a data breach
   // v1.15.0: club picker at signup — pending signups surface to that
   // club's admins in Manage Shop for one-click approval.
   // v1.15.0: the picker also lists TEAMS — a signup can request a coach's
@@ -57,6 +64,10 @@ export default function Login() {
     setError('');
 
     try {
+      // Invisible Turnstile: one single-use token per attempt. No-ops to ''
+      // until the dashboard CAPTCHA keys are configured (Step B).
+      const captchaToken = await (captchaRef.current?.takeToken?.() || Promise.resolve(''));
+
       if (isSignUp) {
         if (!waiverAccepted) {
           setError('You must read and accept the Waiver & Assumption of Risk before creating an account.');
@@ -64,7 +75,7 @@ export default function Login() {
           return;
         }
 
-        const { error: signUpError } = await supabase.auth.signUp({
+        const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
           email,
           password,
           options: {
@@ -72,11 +83,26 @@ export default function Login() {
               name,
               waiver_accepted: true,
               waiver_accepted_at: new Date().toISOString()
-            }
+            },
+            captchaToken
           }
         });
 
-        if (signUpError) throw signUpError;
+        if (signUpError) {
+          if (isLeakedPasswordError(signUpError)) {
+            // Breached password: unmissable alert with a reset action below —
+            // never a buried one-line error the user has to hunt for.
+            setLeakAlert(true);
+            setError('');
+            return;
+          }
+          throw signUpError;
+        }
+
+        // v1.16.0: with "Confirm email" enabled, signup returns NO session
+        // until the emailed link is clicked — show the check-your-inbox state
+        // instead of silently sitting on the form.
+        if (signUpData && !signUpData.session) setAwaitConfirm(email);
 
         const requestedTeamId = signupTarget.startsWith('team:') ? signupTarget.slice(5) : null;
         const requestedClubId = signupTarget.startsWith('club:') ? signupTarget.slice(5) : null;
@@ -88,16 +114,25 @@ export default function Login() {
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email,
-          password
+          password,
+          captchaToken
         });
 
-        if (signInError) throw signInError;
+        if (signInError) {
+          if (isEmailNotConfirmedError(signInError)) {
+            throw new Error('Please confirm your email first — check your inbox for the activation link, then sign in.');
+          }
+          throw signInError;
+        }
         // App.jsx onAuthStateChange will detect session, fetch role from Google Sheets, and route accordingly
       }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
+      // Turnstile tokens are single-use: reset so the next attempt mints a
+      // fresh one regardless of outcome.
+      captchaRef.current?.reset?.();
     }
   };
 
@@ -107,6 +142,7 @@ export default function Login() {
     setError('');
 
     try {
+      const captchaToken = await (captchaRef.current?.takeToken?.() || Promise.resolve(''));
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
         // v1.13.1: explicit redirect — without this Supabase falls back to the
         // project's Site URL (which was left at http://localhost:3000), so the
@@ -114,7 +150,8 @@ export default function Login() {
         // anyone off the dev machine. window.location.origin works everywhere:
         // production and local dev alike (must be allow-listed in the Supabase
         // dashboard under Auth → URL Configuration → Redirect URLs).
-        redirectTo: `${window.location.origin}/reset-password`
+        redirectTo: `${window.location.origin}/reset-password`,
+        captchaToken
       });
       if (resetError) throw resetError;
       setShowForgot(false);
@@ -124,6 +161,9 @@ export default function Login() {
     } catch (err) {
       setError(err.message);
       setLoading(false);
+    } finally {
+      // Single-use token consumed (or not) — always rearm for the next attempt.
+      captchaRef.current?.reset?.();
     }
   };
 
@@ -147,13 +187,42 @@ export default function Login() {
       }}>
         <h1 style={{ textAlign: 'center', color: '#008ed3', marginBottom: '30px', fontSize: '28px', fontWeight: '700' }}>FactorPrep</h1>
 
+        {/* v1.16.0: invisible Turnstile — renders nothing until interaction is required */}
+        <TurnstileGate ref={captchaRef} />
+
+        {leakAlert && (
+          <div style={{ background: '#fef2f2', border: '2px solid #dc2626', padding: '14px', borderRadius: '8px', marginBottom: '20px' }}>
+            <p style={{ margin: 0, fontWeight: 'bold', color: '#b91c1c', fontSize: '15px' }}>⚠️ This password has been found in a data breach</p>
+            <p style={{ margin: '8px 0 12px', color: '#7f1d1d', fontSize: '13px' }}>
+              It appears in known credential leaks, so it can't be used for your account. Choose a different, stronger password — or reset it via the email link.
+            </p>
+            <button type="button" onClick={() => { setLeakAlert(false); setShowForgot(true); setError(''); }} style={{ background: '#dc2626', color: 'white', border: 'none', padding: '10px 16px', borderRadius: '6px', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}>
+              Reset your password instead
+            </button>
+          </div>
+        )}
+
         {error && (
           <div style={{ background: '#fee2e2', color: '#dc2626', padding: '12px', borderRadius: '6px', marginBottom: '20px', fontSize: '14px' }}>
             {error}
           </div>
         )}
 
-        {showForgot ? (
+        {awaitConfirm ? (
+          <div>
+            <div style={{ background: '#dcfce7', border: '2px solid #22c55e', padding: '14px', borderRadius: '8px', marginBottom: '20px' }}>
+              <p style={{ margin: 0, fontWeight: 'bold', color: '#15803d', fontSize: '15px' }}>Almost there — check your inbox</p>
+              <p style={{ margin: '8px 0 0', color: '#166534', fontSize: '13px' }}>
+                We sent a confirmation link to <b>{awaitConfirm}</b>. Open it on this device to activate your account, then sign in.
+              </p>
+            </div>
+            <div style={{ textAlign: 'center' }}>
+              <button type="button" onClick={() => { setAwaitConfirm(null); setIsSignUp(false); setError(''); }} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: '14px', cursor: 'pointer', textDecoration: 'underline' }}>
+                ← Back to Sign In
+              </button>
+            </div>
+          </div>
+        ) : showForgot ? (
           <form onSubmit={handleForgotPassword}>
             <div style={{ marginBottom: '20px' }}>
               <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', color: '#555', fontSize: '14px' }}>Email</label>
@@ -288,14 +357,14 @@ export default function Login() {
 
             {!isSignUp && (
               <div style={{ textAlign: 'center', marginBottom: '12px' }}>
-                <button type="button" onClick={() => { setShowForgot(true); setError(''); }} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: '13px', cursor: 'pointer', textDecoration: 'underline' }}>
+                <button type="button" onClick={() => { setShowForgot(true); setError(''); setLeakAlert(false); }} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: '13px', cursor: 'pointer', textDecoration: 'underline' }}>
                   Forgot Password?
                 </button>
               </div>
             )}
 
             <div style={{ textAlign: 'center' }}>
-              <button type="button" onClick={() => { setIsSignUp(!isSignUp); setError(''); }} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: '14px', cursor: 'pointer', textDecoration: 'underline' }}>
+              <button type="button" onClick={() => { setIsSignUp(!isSignUp); setError(''); setLeakAlert(false); }} style={{ background: 'none', border: 'none', color: '#008ed3', fontSize: '14px', cursor: 'pointer', textDecoration: 'underline' }}>
                 {isSignUp ? 'Already have an account? Sign In' : "Don't have an account? Sign Up"}
               </button>
             </div>

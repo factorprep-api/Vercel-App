@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabase';
 import { Eye, EyeOff } from 'lucide-react';
+import TurnstileGate from '../components/TurnstileGate';
+import { isLeakedPasswordError } from '../utils/authErrors';
 
 // v1.13.1: Landing page for the "reset your password" link in the email
 // sent by Login's forgot-password form (resetPasswordForEmail redirects
@@ -19,6 +21,9 @@ export default function ResetPassword() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // v1.16.0 security hardening: invisible Turnstile + breached-password alert.
+  const captchaRef = useRef(null);
+  const [leakAlert, setLeakAlert] = useState(false);
   const [done, setDone] = useState(false);
 
   useEffect(() => {
@@ -43,8 +48,17 @@ export default function ResetPassword() {
     if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
     setLoading(true);
     try {
-      const { error: updateError } = await supabase.auth.updateUser({ password });
-      if (updateError) throw updateError;
+      const captchaToken = await (captchaRef.current?.takeToken?.() || Promise.resolve(''));
+      const { error: updateError } = await supabase.auth.updateUser({ password }, { captchaToken });
+      if (updateError) {
+        if (isLeakedPasswordError(updateError)) {
+          // Breached password: prominent alert below, not a buried error line.
+          setLeakAlert(true);
+          setError('');
+          return;
+        }
+        throw updateError;
+      }
       // Clear the recovery session so the next visit to /login is a clean
       // sign-in with the new password.
       await supabase.auth.signOut();
@@ -53,6 +67,8 @@ export default function ResetPassword() {
       setError(err.message);
     } finally {
       setLoading(false);
+      // Single-use Turnstile token — always rearm for the next attempt.
+      captchaRef.current?.reset?.();
     }
   };
 
@@ -126,6 +142,18 @@ export default function ResetPassword() {
 
     return cardShell(
       <>
+        {/* v1.16.0: invisible Turnstile — renders nothing until interaction is required */}
+        <TurnstileGate ref={captchaRef} />
+
+        {leakAlert && (
+          <div style={{ background: '#fef2f2', border: '2px solid #dc2626', padding: '14px', borderRadius: '8px', marginBottom: '20px' }}>
+            <p style={{ margin: 0, fontWeight: 'bold', color: '#b91c1c', fontSize: '15px' }}>⚠️ That password appears in a known data breach</p>
+            <p style={{ margin: '8px 0 0', color: '#7f1d1d', fontSize: '13px' }}>
+              It can't be used because it has been exposed in credential leaks. Please choose a different, stronger password.
+            </p>
+          </div>
+        )}
+
         {error && (
           <div style={{ background: '#fee2e2', color: '#dc2626', padding: '12px', borderRadius: '6px', marginBottom: '20px', fontSize: '14px' }}>
             {error}
