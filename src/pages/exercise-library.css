@@ -114,6 +114,9 @@
 .exlib-card-info {
   padding: 10px;
   background: white;
+  display: flex;
+  align-items: flex-end; /* the + button rides the end of the exercise name's last line */
+  gap: 8px;
 }
 .exlib-v-title {
   font-size: 13px;
@@ -519,3 +522,126 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* ============================================
+   EXERCISE BASKET (Program Builder handoff)
+   ============================================ */
+
+/* "+" add-to-basket button on each exercise card */
+.exlib-basket-plus {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #008ed3;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+.exlib-basket-plus:hover { background: #e8f4fb; border-color: #008ed3; }
+.exlib-basket-plus.added { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+.exlib-basket-plus.added:hover { background: #1b5e20; border-color: #1b5e20; }
+
+/* Basket drawer (bottom-right, above the help button) */
+.exlib-basket-drawer {
+  position: fixed;
+  right: 20px;
+  bottom: 84px;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  padding: 14px;
+  box-sizing: border-box;
+  z-index: 900;
+  animation: fadeIn 0.15s ease-out;
+}
+.exlib-basket-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.exlib-basket-head h4 { margin: 0; font-size: 15px; color: #0f172a; }
+.exlib-basket-close {
+  background: none;
+  border: none;
+  font-size: 18px;
+  line-height: 1;
+  color: #64748b;
+  cursor: pointer;
+  padding: 0;
+}
+.exlib-basket-close:hover { color: #0f172a; }
+.exlib-basket-hint { font-size: 11px; color: #94a3b8; margin: 0 0 8px 0; line-height: 1.45; }
+.exlib-basket-empty {
+  font-size: 12px;
+  color: #94a3b8;
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 14px;
+  text-align: center;
+  margin: 0 0 10px 0;
+}
+.exlib-basket-list { list-style: none; margin: 0 0 10px 0; padding: 0; max-height: 220px; overflow-y: auto; }
+.exlib-basket-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 13px;
+  color: #0f172a;
+}
+.exlib-basket-list li:last-child { border-bottom: none; }
+.exlib-basket-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exlib-basket-remove {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: none;
+  color: #94a3b8;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.exlib-basket-remove:hover { background: #fee2e2; color: #dc2626; }
+.exlib-basket-actions { display: flex; gap: 8px; }
+.exlib-basket-clear {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.exlib-basket-clear:hover:not(:disabled) { background: #f1f5f9; }
+.exlib-basket-clear:disabled,
+.exlib-basket-send:disabled { opacity: 0.5; cursor: not-allowed; }
+.exlib-basket-send {
+  flex: 1;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 8px;
+  background: #2e7d32;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.exlib-basket-send:hover:not(:disabled) { background: #1b5e20; }

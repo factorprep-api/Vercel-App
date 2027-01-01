@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Play, Search, X, Pencil, Trash2, Plus, ArrowLeft, CheckCircle, AlertCircle } from 'lucide-react';
+import { Play, Search, X, Pencil, Trash2, Plus, ArrowLeft, CheckCircle, AlertCircle, ShoppingBasket } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { getYouTubeId, normalizeVideoUrl } from '../utils/helpers';
 import { useAuth } from '../hooks/useAuth';
@@ -82,6 +82,18 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
   
   const [deleting, setDeleting] = useState(null);
   const [adding, setAdding] = useState(false);
+
+  // ===== EXERCISE BASKET (Program Builder handoff) =====
+  // Coaches pick exercises with the + button on each card; the basket
+  // persists in localStorage so browsing around never loses picks, and the
+  // whole basket is handed to the Program Builder in one click.
+  const [basket, setBasket] = useState(() => {
+    try {
+      const b = JSON.parse(localStorage.getItem('fp_exercise_basket_v1') || 'null');
+      return Array.isArray(b) ? b.filter(n => typeof n === 'string' && n.trim() !== '') : [];
+    } catch { return []; }
+  });
+  const [basketOpen, setBasketOpen] = useState(false);
   const [assignedCoachEmail, setAssignedCoachEmail] = useState('');
 
   // Admin right-click context menu: { x, y, exercise } while open
@@ -111,6 +123,11 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
     const t = setTimeout(() => setDebouncedQuery(searchQuery), 300);
     return () => clearTimeout(t);
   }, [searchQuery]);
+
+  // Keep the basket persisted so it survives navigation and refreshes.
+  useEffect(() => {
+    try { localStorage.setItem('fp_exercise_basket_v1', JSON.stringify(basket)); } catch { /* best-effort */ }
+  }, [basket]);
 
   // Admin context menu: close on any click, scroll, resize or Escape
   useEffect(() => {
@@ -202,6 +219,39 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
     } catch {
       // ignore reload errors
     }
+  }
+
+  // ===== EXERCISE BASKET ACTIONS =====
+  function toggleBasket(name) {
+    setBasket(prev => prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name]);
+  }
+
+  function clearBasket() { setBasket([]); }
+
+  // Hands the basket to the Program Builder: names are written to the queue
+  // that the builder's "Import Basket" button consumes (it validates against
+  // its own selectable library too). Anything no longer in the visible
+  // library (renamed/deleted since picking) stays in the basket instead of
+  // being silently lost.
+  function sendBasketToBuilder() {
+    const available = new Set(filteredForView.map(ex => ex.name));
+    const valid = basket.filter(name => available.has(name));
+    const skipped = basket.length - valid.length;
+    if (valid.length === 0) {
+      showToast('None of these exercises are still in your library — nothing was sent.', true);
+      return;
+    }
+    try {
+      localStorage.setItem('fp_exercise_basket_queue_v1', JSON.stringify(valid));
+    } catch {
+      showToast('Could not hand off the basket. Please try again.', true);
+      return;
+    }
+    setBasket(basket.filter(name => !available.has(name)));
+    if (skipped > 0) {
+      showToast(`${valid.length} sent. ${skipped} no longer in your library and kept in the basket.`, true);
+    }
+    navigate('/program-builder');
   }
 
   function openEditModal(exercise) {
@@ -315,6 +365,9 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
     ...(role === 'coach' && viewMode === 'coach' ? [{ id: 'all', label: 'All Exercises' }, { id: 'my', label: 'My Exercises' }] : [])
   ];
 
+  // The basket is a coach-only affordance (athlete view stays untouched).
+  const coachBasket = role === 'coach' && viewMode === 'coach';
+
   if (authLoading) {
     return (
       <div className="exlib-container">
@@ -349,10 +402,19 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
           </div>
 
           
-          {role === 'coach' && viewMode === 'coach' && (
-            <button className="exlib-add-btn" onClick={() => setAdding(true)}>
-              <Plus size={16} /> Add Exercise
-            </button>
+          {coachBasket && (
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+              <button
+                className="exlib-add-btn"
+                onClick={() => setBasketOpen(o => !o)}
+                title="Exercises picked for the Program Builder"
+              >
+                <ShoppingBasket size={16} /> Exercise Basket{basket.length > 0 ? ` (${basket.length})` : ''}
+              </button>
+              <button className="exlib-add-btn" onClick={() => setAdding(true)}>
+                <Plus size={16} /> Add Exercise
+              </button>
+            </div>
           )}
         </div>
 
@@ -389,6 +451,7 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
               {group.items.map((ex, idx) => {
                 const ytId = getYouTubeId(ex.rawUrl);
                 const owned = isCoachOwned(ex);
+                const inBasket = basket.includes(ex.name);
                 const isImg =
                   ex.rawUrl.toLowerCase().includes('.png') ||
                   ex.rawUrl.toLowerCase().includes('.jpg');
@@ -430,9 +493,20 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
                       )}
                     </div>
                     <div className="exlib-card-info">
-                      <p className="exlib-v-title">
+                      <p className="exlib-v-title" style={{ flex: 1 }}>
                         {ex.name} {renderCoachBadge(ex)}
                       </p>
+                      {coachBasket && (
+                        <button
+                          type="button"
+                          className={`exlib-basket-plus${inBasket ? ' added' : ''}`}
+                          title={inBasket ? `${ex.name} is in your basket — click to remove` : `Add ${ex.name} to the Exercise Basket`}
+                          onClick={e => { e.stopPropagation(); e.preventDefault(); toggleBasket(ex.name); }}
+                          onContextMenu={e => e.stopPropagation()}
+                        >
+                          {inBasket ? '✓' : '+'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -571,6 +645,42 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
             </div>
 
             <button className="exlib-edit-save-btn" onClick={handleEditSave}>Save Changes</button>
+          </div>
+        </div>
+      )}
+
+      {basketOpen && (
+        <div className="exlib-basket-drawer">
+          <div className="exlib-basket-head">
+            <h4>Exercise Basket</h4>
+            <button type="button" className="exlib-basket-close" onClick={() => setBasketOpen(false)} title="Close">×</button>
+          </div>
+          <p className="exlib-basket-hint">
+            Pick exercises here, then send them to the Program Builder where you
+            set the phase, sets, reps and metrics for each one.
+          </p>
+          {basket.length === 0 ? (
+            <p className="exlib-basket-empty">Basket is empty — tap the + on any exercise card to add it.</p>
+          ) : (
+            <ul className="exlib-basket-list">
+              {basket.map((name, i) => (
+                <li key={`${name}-${i}`} title={name}>
+                  <span className="exlib-basket-name">{name}</span>
+                  <button type="button" className="exlib-basket-remove" onClick={() => toggleBasket(name)} title="Remove">×</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="exlib-basket-actions">
+            <button type="button" className="exlib-basket-clear" onClick={clearBasket} disabled={basket.length === 0}>Clear</button>
+            <button
+              type="button"
+              className="exlib-basket-send"
+              onClick={sendBasketToBuilder}
+              disabled={basket.length === 0}
+            >
+              Send to Program Builder{basket.length > 0 ? ` (${basket.length})` : ''}
+            </button>
           </div>
         </div>
       )}

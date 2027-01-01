@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Plus, Save, ArrowUp, ArrowDown, CheckCircle, X, Settings, ArrowLeft } from 'lucide-react';
+import { Plus, Save, ArrowUp, ArrowDown, CheckCircle, X, Settings, ArrowLeft, ShoppingBasket , Trash2 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { fetchPrograms, fetchLibrary, saveFullProgram, updateProgram, getMediaType, programLiveProductCount } from '../api';
 import './program-builder.css';
@@ -34,6 +34,36 @@ const DEFAULT_ADVANCED = {
   targets: { weight: '', time: '', distance: '' }
 };
 
+// ===== BASKET HANDOFF (Exercise Library -> Program Builder) =====
+// The Exercise Library basket writes picked exercise names to this queue key
+// and navigates here; "Import Basket" in the Live Draft View consumes (and
+// clears) it. localStorage so the handoff also works across two open tabs.
+const BASKET_QUEUE_KEY = 'fp_exercise_basket_queue_v1';
+
+// Per-tab draft autosave. sessionStorage keeps each browser tab's draft
+// independent (the classic two-tab workflow stays isolated) while surviving
+// same-tab navigation to the Exercise Library / Coach Hub and back.
+const DRAFT_CACHE_KEY = 'fp_builder_draft_v1';
+
+function readBasketQueue() {
+  try {
+    const q = JSON.parse(localStorage.getItem(BASKET_QUEUE_KEY) || 'null');
+    return Array.isArray(q) ? q.filter(n => typeof n === 'string' && n.trim() !== '') : [];
+  } catch { return []; }
+}
+
+// A draft card is save-ready once it has sets and either reps or a
+// time/distance metric — the same completeness the Add Movement form
+// enforces per exercise. Basket-imported cards arrive without these and are
+// completed via right-click edit, so the gate lives at save time.
+function draftCardIsIncomplete(item) {
+  const adv = item.advanced || {};
+  const hasSets = String(item.sets || '').trim() !== '';
+  const hasReps = String(item.reps || '').trim() !== '';
+  const metricInstead = Boolean(adv.metrics && (adv.metrics.time || adv.metrics.distance));
+  return !hasSets || (!hasReps && !metricInstead);
+}
+
 export default function ProgramBuilder() {
   const { userEmail: coachEmail, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
@@ -50,6 +80,84 @@ export default function ProgramBuilder() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   
   const [showExDropdown, setShowExDropdown] = useState(false);
+
+  // Exercises waiting in the Exercise Library basket queue (live-updates when
+  // another browser tab sends a basket — see the storage listener below).
+  const [basketQueueCount, setBasketQueueCount] = useState(() => readBasketQueue().length);
+
+  // ===== DRAG-AND-DROP REORDER (Live Draft View) =====
+  // Desktop: left-click-hold a card and drag it anywhere in the draft — the
+  // list auto-scrolls near the edges so an exercise can be dropped above or
+  // below what is currently on screen. Touch devices keep the up/down
+  // arrows: native drag cannot work there without fighting page scrolling
+  // and the long-press-to-edit gesture.
+  const [dragIndex, setDragIndex] = useState(null);   // index of the card being dragged
+  const [dropTarget, setDropTarget] = useState(null); // insertion position for the drop indicator
+  const dragPointerYRef = useRef(0);
+  const dragScrollRafRef = useRef(null);
+  const justDraggedRef = useRef(false); // swallows the click that can trail a drop
+
+  // Insertion position (an index into the array WITHOUT the dragged card)
+  // for a hover over card `i`'s top/bottom half. Hovering the dragged card
+  // itself returns `from`, which reorderDraft treats as a no-op.
+  function dropIndexFor(i, topHalf, from) {
+    if (i === from) return from;
+    if (i < from) return topHalf ? i : i + 1;
+    return topHalf ? i - 1 : i;
+  }
+
+  // Moves the card at `from` so it lands at insertion position `final`
+  // (computed by dropIndexFor). Keeps the moved card in view and makes the
+  // edit target follow its card — the same contract as the arrows' moveItem.
+  function reorderDraft(from, final) {
+    if (from === null || final === null || from < 0 || from >= draft.length) return;
+    if (final < 0 || final >= draft.length) return;
+    const newDraft = [...draft];
+    const [moved] = newDraft.splice(from, 1);
+    newDraft.splice(final, 0, moved);
+    lastMovedIndexRef.current = final;
+    if (editingIndex !== null) {
+      if (editingIndex === from) {
+        setEditingIndex(final);
+      } else {
+        const pos = editingIndex < from ? editingIndex : editingIndex - 1;
+        setEditingIndex(pos < final ? pos : pos + 1);
+      }
+    }
+    setDraft(newDraft);
+  }
+
+  // While a card is dragged, keep scrolling the draft list (then the page)
+  // for as long as the pointer sits near an edge.
+  function dragAutoScroll(clientY) {
+    dragPointerYRef.current = clientY;
+    if (dragScrollRafRef.current !== null) return;
+    const step = () => {
+      dragScrollRafRef.current = null;
+      const y = dragPointerYRef.current;
+      let busy = false;
+      const list = draftRef.current;
+      if (list) {
+        const r = list.getBoundingClientRect();
+        if (y < r.top + 48 && list.scrollTop > 0) { list.scrollTop -= 14; busy = true; }
+        else if (y > r.bottom - 48 && list.scrollTop < list.scrollHeight - list.clientHeight) { list.scrollTop += 14; busy = true; }
+      }
+      if (y < 48 && window.scrollY > 0) { window.scrollBy(0, -14); busy = true; }
+      else if (y > window.innerHeight - 48 && window.scrollY + window.innerHeight < document.documentElement.scrollHeight) { window.scrollBy(0, 14); busy = true; }
+      if (busy) dragScrollRafRef.current = window.requestAnimationFrame(step);
+    };
+    dragScrollRafRef.current = window.requestAnimationFrame(step);
+  }
+
+  function stopDragAutoScroll() {
+    if (dragScrollRafRef.current !== null) {
+      cancelAnimationFrame(dragScrollRafRef.current);
+      dragScrollRafRef.current = null;
+    }
+  }
+
+  // Never leave the auto-scroll loop running after unmount.
+  useEffect(() => () => { if (dragScrollRafRef.current !== null) cancelAnimationFrame(dragScrollRafRef.current); }, []);
 
   // Searchable dropdown state for "Load Existing Program" — same pattern as
   // the exercise library selector above.
@@ -79,6 +187,43 @@ export default function ProgramBuilder() {
   const lastMovedIndexRef = useRef(null);
 
   useEffect(() => { loadData(); }, []);
+
+  // ===== DRAFT AUTOSAVE: restore exactly where the coach left off =====
+  // Navigating to the Exercise Library (or anywhere else) unmounts this
+  // page; the working draft is cached per-tab and restored on return so a
+  // mid-program basket run never loses work.
+  useEffect(() => {
+    if (authLoading || !coachEmail) return;
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(DRAFT_CACHE_KEY) || 'null');
+      if (!cached) return;
+      if (Array.isArray(cached.draft) && cached.draft.length > 0) setDraft(cached.draft);
+      if (cached.form && typeof cached.form === 'object') setForm(f => ({ ...f, ...cached.form }));
+      if (cached.advanced && typeof cached.advanced === 'object') setAdvanced({ ...DEFAULT_ADVANCED, ...cached.advanced });
+      if (typeof cached.mediaUrl === 'string') setMediaUrl(cached.mediaUrl);
+      if (typeof cached.loadProgramName === 'string') setLoadProgramName(cached.loadProgramName);
+    } catch { /* a corrupt cache is treated as no cache */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, coachEmail]);
+
+  useEffect(() => {
+    if (authLoading || !coachEmail) return;
+    try {
+      sessionStorage.setItem(DRAFT_CACHE_KEY, JSON.stringify({ draft, form, advanced, mediaUrl, loadProgramName }));
+    } catch { /* storage full / private mode — autosave is best-effort */ }
+  }, [draft, form, advanced, mediaUrl, loadProgramName, authLoading, coachEmail]);
+
+  // Cross-tab basket updates: another tab's "Send to Program Builder"
+  // refreshes the Import Basket badge live.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === BASKET_QUEUE_KEY || e.key === null) {
+        setBasketQueueCount(readBasketQueue().length);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   useEffect(() => {
     if (!draftRef.current) { prevDraftLengthRef.current = draft.length; return; }
     if (lastMovedIndexRef.current !== null) {
@@ -198,6 +343,19 @@ export default function ProgramBuilder() {
     }).slice(0, 50);
   }, [form.exercise, exerciseList]);
 
+  // Muscle category per exercise name — powers the soft category hint in the
+  // "Select Exercise from Library" dropdown.
+  const exerciseMuscle = useMemo(() => {
+    if (!library.length) return {};
+    const map = {};
+    library.slice(1).forEach(row => {
+      const name = String(row[0] || '').trim();
+      const category = String(row[2] || '').trim();
+      if (name && category && !map[name]) map[name] = category;
+    });
+    return map;
+  }, [library]);
+
   const uniqueProgramNames = useMemo(() => {
     if (!programs.length) return [];
     const names = programs.slice(1).filter(row => {
@@ -312,17 +470,43 @@ export default function ProgramBuilder() {
     if (!item) return;
     suppressClickRef.current = true; // eat the click that trails the gesture
     setEditingIndex(i);
+    // CARRY-OVER EDIT: populate the form from the card, but any field the
+    // card leaves blank (basket-imported cards arrive without sets/reps)
+    // keeps the last-used value instead of resetting to empty — after the
+    // first card is specified, each next card opens pre-filled and usually
+    // only needs the fields that actually change. Filled fields always win:
+    // editing a fully specified card still shows ITS values.
     setForm(f => ({
       ...f,
-      phase: item.phase || 'Work Block',
+      phase: item.phase || f.phase || 'Warm Up',
       exercise: item.exercise || '',
-      sets: item.sets || '',
-      reps: item.reps || '',
-      intensity: item.intensity || '',
-      tempo: item.tempo || '',
-      rest: item.rest || ''
+      sets: item.sets || f.sets,
+      reps: item.reps || f.reps,
+      intensity: item.intensity || f.intensity,
+      tempo: item.tempo || f.tempo,
+      rest: item.rest || f.rest
     }));
-    setAdvanced(JSON.parse(JSON.stringify(item.advanced || DEFAULT_ADVANCED)));
+    // Advanced settings follow the same "blank inherits last-used" rule:
+    // a card still on the untouched defaults inherits the previous advanced
+    // block (unilateral/metrics/targets); a card with its own settings keeps
+    // them untouched.
+    const cardAdvanced = item.advanced ? JSON.parse(JSON.stringify(item.advanced)) : null;
+    const cardAdvancedUntouched = !!cardAdvanced
+      && cardAdvanced.execution === DEFAULT_ADVANCED.execution
+      && cardAdvanced.setType === DEFAULT_ADVANCED.setType
+      && !!cardAdvanced.metrics
+      && cardAdvanced.metrics.weight === true
+      && cardAdvanced.metrics.time === false
+      && cardAdvanced.metrics.distance === false
+      && !!cardAdvanced.targets
+      && cardAdvanced.targets.weight === ''
+      && cardAdvanced.targets.time === ''
+      && cardAdvanced.targets.distance === '';
+    setAdvanced(
+      !cardAdvanced || cardAdvancedUntouched
+        ? JSON.parse(JSON.stringify(advanced))
+        : cardAdvanced
+    );
     setShowAdvanced(true);
     // Scroll the form into view so the coach sees the populated editor.
     setTimeout(() => {
@@ -373,9 +557,56 @@ export default function ProgramBuilder() {
     return false;
   }
 
+  // ===== BASKET IMPORT (Exercise Library -> Live Draft View) =====
+  // Consumes the exercise-name queue the Exercise Library basket left
+  // behind, validates each name against the builder's selectable library
+  // (guards against renamed / deleted / not-yours exercises), and appends
+  // them as real draft cards — immediately reorderable and right-click
+  // editable, with the save gate catching anything still missing sets/reps.
+  function importBasketQueue() {
+    if (loading) { showToast('Exercise library is still loading — try again in a moment.', true); return; }
+    const queue = readBasketQueue();
+    if (!queue.length) {
+      showToast('Basket is empty — pick exercises with the + button in the Exercise Library first.', true);
+      return;
+    }
+    const selectable = new Set(exerciseList);
+    const valid = queue.filter(name => selectable.has(name));
+    const skipped = queue.length - valid.length;
+    try { localStorage.removeItem(BASKET_QUEUE_KEY); } catch { /* nothing to clean */ }
+    setBasketQueueCount(0);
+    if (valid.length === 0) {
+      showToast('None of those exercises are selectable in the builder anymore — nothing imported.', true);
+      return;
+    }
+    setDraft(d => [
+      ...d,
+      ...valid.map(name => ({
+        phase: '', exercise: name, sets: '', reps: '',
+        intensity: '', tempo: '', rest: '',
+        advanced: JSON.parse(JSON.stringify(DEFAULT_ADVANCED))
+      }))
+    ]);
+    showToast(
+      `Added ${valid.length} exercise${valid.length === 1 ? '' : 's'} — right-click each card to set its sets & reps.` +
+      (skipped > 0 ? ` ${skipped} skipped (no longer in the library).` : '')
+    );
+  }
+
   async function handleSaveProgram() {
     if (!form.name) { showToast('Program Name is required.', true); return; }
     if (draft.length === 0) { showToast('Draft is empty. Add movements first.', true); return; }
+    // BASKET-SAFE SAVE GATE: nothing saves until every draft card is complete
+    // (basket imports arrive without sets/reps and are filled in via
+    // right-click edit — the same completeness the Add form enforces per add).
+    const incompleteIndexes = draft.reduce((acc, item, i) => { if (draftCardIsIncomplete(item)) acc.push(i); return acc; }, []);
+    if (incompleteIndexes.length > 0) {
+      const missing = incompleteIndexes.map(i => draft[i].exercise);
+      const shown = missing.slice(0, 4).join(', ');
+      const more = missing.length > 4 ? ` …and ${missing.length - 4} more` : '';
+      showToast(`${missing.length} exercise${missing.length === 1 ? '' : 's'} still need sets & reps: ${shown}${more}`, true);
+      return;
+    }
     // A loaded program saved under its original name offers a choice:
     // edit in place (keep the name) or save as a new program.
     if (loadProgramName && loadProgramName === form.name) {
@@ -419,6 +650,7 @@ export default function ProgramBuilder() {
       if (res.status === 'Success') {
         localStorage.removeItem('fp_program_data');
         localStorage.removeItem('fp_builder_data_v3');
+        sessionStorage.removeItem(DRAFT_CACHE_KEY); // fully saved — nothing to restore
 
         showToast(loadProgramName && loadProgramName !== finalName ? 'Saved as new program!' : 'Program saved!');
         // Non-fatal issues from the save (e.g. corrupt advanced settings
@@ -717,7 +949,7 @@ export default function ProgramBuilder() {
                         setTimeout(() => setsInputRef.current?.focus(), 10);
                       }}
                     >
-                      {ex}
+                      {ex}{exerciseMuscle[ex] && <span className="pb-ex-cat">{exerciseMuscle[ex]}</span>}
                     </li>
                   ))
                 )}
@@ -805,22 +1037,81 @@ export default function ProgramBuilder() {
         </div>
         
         <div className="pb-right">
-          <h3 className="pb-section-title" style={{ textAlign: 'center', textTransform: 'uppercase', color: '#495057' }}>Live Draft View</h3>
-           <div className="pb-draft-list" ref={draftRef} style={{ maxHeight: '600px', overflowY: 'auto', paddingLeft: '16px' }}>
+          <div style={{ position: 'relative' }}>
+            <h3 className="pb-section-title" style={{ textAlign: 'center', textTransform: 'uppercase', color: '#495057' }}>Live Draft View</h3>
+            <button
+              type="button"
+              className="pb-basket-btn"
+              onClick={importBasketQueue}
+              title="Bring exercises picked in the Exercise Library basket into this draft"
+            >
+              <ShoppingBasket size={14} /> Import Basket
+              {basketQueueCount > 0 && <span className="pb-basket-badge">{basketQueueCount}</span>}
+            </button>
+          </div>
+           <div className="pb-draft-list" ref={draftRef} style={{ maxHeight: '600px', overflowY: 'auto', paddingLeft: '16px' }}
+            onDragOver={(e) => {
+              if (dragIndex === null) return;
+              e.preventDefault();
+              dragAutoScroll(e.clientY);
+            }}
+            onDrop={(e) => {
+              // Drop zones below the last card / on the empty list.
+              e.preventDefault();
+              if (dragIndex !== null) {
+                justDraggedRef.current = true;
+                setTimeout(() => { justDraggedRef.current = false; }, 150);
+                reorderDraft(dragIndex, dropTarget !== null ? dropTarget : draft.length - 1);
+              }
+              setDragIndex(null);
+              setDropTarget(null);
+              stopDragAutoScroll();
+            }}>
             {draft.length === 0 ? (
               <p className="pb-draft-empty">Draft is empty.</p>
             ) : draft.map((item, i) => (
               <div
                 key={i}
                 data-draft-index={i}
-                className={`pb-draft-card${editingIndex === i ? ' pb-editing-card' : ''}`}
+                className={`pb-draft-card${editingIndex === i ? ' pb-editing-card' : ''}${draftCardIsIncomplete(item) ? ' pb-incomplete-card' : ''}${dragIndex === i ? ' pb-dragging' : ''}${dropTarget === i ? ' pb-drop-above' : ''}${dropTarget === i + 1 ? ' pb-drop-below' : ''}`}
                 style={{ position: 'relative' }}
-                title={`${item.exercise} — left-click: load into form · right-click (or long-press): edit`}
+                title={`${item.exercise} — left-click: load into form · drag to reorder · right-click (or long-press): edit`}
+                draggable={editingIndex === null}
+                onDragStart={(e) => {
+                  if (editingIndex !== null) return;
+                  e.dataTransfer.effectAllowed = 'move';
+                  try { e.dataTransfer.setData('text/plain', String(i)); } catch { /* Firefox needs data set to allow the drag */ }
+                  setDragIndex(i);
+                }}
+                onDragEnd={() => { setDragIndex(null); setDropTarget(null); stopDragAutoScroll(); }}
+                onDragOver={(e) => {
+                  if (dragIndex === null) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.dataTransfer.dropEffect = 'move';
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const topHalf = (e.clientY - rect.top) < (rect.height / 2);
+                  const target = dropIndexFor(i, topHalf, dragIndex);
+                  setDropTarget(target === dragIndex ? null : target);
+                  dragAutoScroll(e.clientY);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (dragIndex !== null && dropTarget !== null) {
+                    justDraggedRef.current = true;
+                    setTimeout(() => { justDraggedRef.current = false; }, 150);
+                    reorderDraft(dragIndex, dropTarget);
+                  }
+                  setDragIndex(null);
+                  setDropTarget(null);
+                  stopDragAutoScroll();
+                }}
                 onContextMenu={(e) => { e.preventDefault(); openEditExercise(i); }}
                 onTouchStart={() => beginEditPress(i)}
                 onTouchEnd={cancelEditPress}
                 onTouchMove={cancelEditPress}
-                onClick={() => { if (editClickGuard()) return; if (editingIndex !== null) return; copyCardToForm(i); }}
+                onClick={() => { if (justDraggedRef.current) { justDraggedRef.current = false; return; } if (editClickGuard()) return; if (editingIndex !== null) return; copyCardToForm(i); }}
               >
                 
                 {/* Nothing above the first card to link to, so no bracket there. */}
@@ -828,11 +1119,16 @@ export default function ProgramBuilder() {
 
                 <div className="pb-draft-info">
                   <div style={{ display: 'flex', alignItems: 'center', marginBottom: '4px' }}>
-                    <span className="pb-phase-tag" style={{ background: phaseColors[item.phase] || '#008ed3', marginBottom: 0, marginRight: '8px' }}>{item.phase}</span>
+                    {item.phase ? (
+                      <span className="pb-phase-tag" style={{ background: phaseColors[item.phase] || '#008ed3', marginBottom: 0, marginRight: '8px' }}>{item.phase}</span>
+                    ) : null}
                     
                     {item.advanced?.execution === 'uni-both' && <span className="uni-dot" title="Unilateral">U</span>}
                     {item.advanced?.execution === 'uni-left' && <span className="uni-dot" title="Left Only">L</span>}
                     {item.advanced?.execution === 'uni-right' && <span className="uni-dot" title="Right Only">R</span>}
+                    {draftCardIsIncomplete(item) && (
+                      <span className="pb-incomplete-tag" title="Set sets & reps before saving">needs sets &amp; reps</span>
+                    )}
                   </div>
 
                   <h4 className="pb-draft-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -846,7 +1142,7 @@ export default function ProgramBuilder() {
                   </h4>
                   
                   <p className="pb-draft-detail">
-                    {item.sets} Sets | {item.reps} Reps
+                    {item.sets ? `${item.sets} Sets` : 'Sets: —'} | {item.reps ? `${item.reps} Reps` : 'Reps: —'}
                     {item.intensity ? ` | ${item.intensity}%` : ''}
                     {item.tempo ? ` | Tempo: ${item.tempo}` : ''}
                     {item.rest ? ` | Rest: ${item.rest}` : ''}
@@ -867,7 +1163,7 @@ export default function ProgramBuilder() {
                     <button className="pb-move-btn" onClick={() => moveItem(i, -1)} title="Move up"><ArrowUp size={12} /></button>
                     <button className="pb-move-btn" onClick={() => moveItem(i, 1)} title="Move down"><ArrowDown size={12} /></button>
                   </div>
-                  <button className="pb-delete-btn" onClick={() => deleteItem(i)}>DELETE</button>
+                  <button className="pb-delete-btn" onClick={() => deleteItem(i)} title="Delete"><Trash2 size={14} /></button>
                 </div>
               </div>
             ))}
@@ -926,7 +1222,6 @@ export default function ProgramBuilder() {
           </div>
         </div>
       )}
-      <HelpButton pageName="Program Builder" position="bottom-right" />
       <HelpButton pageName="Program Builder" position="bottom-right" />
       {toast && (
         <div className={`pb-toast ${toast.isError ? 'error' : ''}`}>
