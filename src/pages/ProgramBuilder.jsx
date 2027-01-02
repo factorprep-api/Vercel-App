@@ -229,8 +229,20 @@ export default function ProgramBuilder() {
   // opens clean, with everything at its defaults.
   useEffect(() => {
     if (authLoading || !coachEmail) return;
+    // The refresh must be of THIS page: a document reload that happened on
+    // another route (e.g. F5 pressed while on the Exercise Library) must NOT
+    // wipe the draft when the coach navigates back here. So a reload only
+    // clears the draft when the reloaded document URL is /program-builder
+    // itself; the deprecated navigation API backs up older browsers.
     let isReload = false;
-    try { isReload = (performance.getEntriesByType('navigation')[0] || {}).type === 'reload'; } catch { /* old browsers: treat as navigation */ }
+    try {
+      const nav = performance.getEntriesByType('navigation')[0];
+      if (nav && nav.type === 'reload') {
+        try { isReload = new URL(nav.name).pathname.replace(/\/+$/, '').endsWith('/program-builder'); } catch { isReload = false; }
+      }
+    } catch {
+      try { isReload = performance.navigation.type === 1 && window.location.pathname.replace(/\/+$/, '').endsWith('/program-builder'); } catch { isReload = false; }
+    }
     if (isReload) {
       try { localStorage.removeItem(DRAFT_CACHE_KEY); } catch { /* best-effort */ }
       draftRestoredRef.current = true;

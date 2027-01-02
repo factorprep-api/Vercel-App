@@ -105,7 +105,7 @@ Observed slow initial loads on 2026-08-06 dev testing:
 - **How it works:**
   1. The working draft (cards, form, advanced, mediaUrl, loaded program name) autosaves on every change to `localStorage` key `fp_builder_draft_v1`.
   2. On mount the draft is restored **from any tab** — so the Exercise Library → "Send to Program Builder" handoff (second tab) keeps the coach's draft, program name and coach notes. Rule: **one Program Builder tab open at a time** (last write wins).
-  3. A full page **refresh** (navigation type `reload`) DELETES the cache instead of restoring — refresh = clean start at defaults.
+  3. A full page **refresh of the Program Builder page itself** (navigation type `reload` AND the reloaded document URL is /program-builder; deprecated navigation API as fallback) DELETES the cache instead of restoring — refresh = clean start at defaults. A reload of any OTHER page (e.g. F5 on the Exercise Library) does NOT wipe the draft when the coach navigates back.
   4. The autosave never writes before the mount-time restore completes (`draftRestoredRef` guard), so the initial empty state can no longer clobber the cache.
 - **Key code location:** the two `useEffect`s under "DRAFT AUTOSAVE" in `ProgramBuilder.jsx`
 - **Warning:** if these effects are ever rewritten/restored from an older commit, verify the `reload` check and the `draftRestoredRef` guard survive.
