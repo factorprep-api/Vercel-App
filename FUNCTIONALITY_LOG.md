@@ -119,7 +119,13 @@ Observed slow initial loads on 2026-08-06 dev testing:
   4. The seed resets on: loading an existing program, a successful full save, and page refresh.
 - **Key code location:** `cardIsUntouched()` + `openEditExercise()` + `addDraftExercise()` in `ProgramBuilder.jsx`
 
----
+### Basket Send Behavior (Exercise Library)
+- **Status:** ✅ Active (changed 2027-01-02)
+- **How it works:**
+  1. "Send to Program Builder" queues the validated picks (localStorage `fp_exercise_basket_queue_v1`, overwritten on each send so repeat sends never create duplicate builder cards), closes the basket drawer, and shows a confirmation toast. The coach STAYS in the Exercise Library and the picks stay in the basket.
+  2. NO automatic navigation to the Program Builder — the coach opens it in any tab and imports via the Basket button (badge updates live via the storage event). Importing is optional; the queue persists until imported or overwritten.
+  3. The queue is a snapshot at send time: removing picks from the basket afterwards does not un-queue them.
+- **Key code location:** `sendBasketToBuilder()` in `ExerciseLibrary.jsx`
 
 ---
 

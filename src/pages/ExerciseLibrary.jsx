@@ -228,11 +228,15 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
 
   function clearBasket() { setBasket([]); }
 
-  // Hands the basket to the Program Builder: names are written to the queue
-  // that the builder's "Import Basket" button consumes (it validates against
-  // its own selectable library too). Anything no longer in the visible
-  // library (renamed/deleted since picking) stays in the basket instead of
-  // being silently lost.
+  // Queues the basket for the Program Builder WITHOUT navigating: the coach
+  // stays in the Exercise Library, the drawer closes and the picks stay in
+  // the basket. The builder's Basket button (its badge updates live across
+  // tabs via the storage event) imports the queue whenever the coach chooses
+  // — importing is optional and the queue is simply overwritten on each
+  // send, so repeat sends never create duplicate builder cards. Anything no
+  // longer in the visible library (renamed/deleted since picking) is not
+  // queued. The queue is a snapshot at send time: removing picks from the
+  // basket afterwards does not un-queue them.
   function sendBasketToBuilder() {
     const available = new Set(filteredForView.map(ex => ex.name));
     const valid = basket.filter(name => available.has(name));
@@ -247,11 +251,11 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
       showToast('Could not hand off the basket. Please try again.', true);
       return;
     }
-    setBasket(basket.filter(name => !available.has(name)));
-    if (skipped > 0) {
-      showToast(`${valid.length} sent. ${skipped} no longer in your library and kept in the basket.`, true);
-    }
-    navigate('/program-builder');
+    setBasketOpen(false);
+    showToast(
+      `${valid.length} exercise${valid.length === 1 ? '' : 's'} queued for the Program Builder — open the Program Builder and click the Basket button to import them (or leave them queued).` +
+      (skipped > 0 ? ` ${skipped} skipped — no longer in your library.` : '')
+    );
   }
 
   function openEditModal(exercise) {
@@ -656,8 +660,10 @@ export default function ExerciseLibrary({ viewMode: propViewMode = 'athlete' }) 
             <button type="button" className="exlib-basket-close" onClick={() => setBasketOpen(false)} title="Close">×</button>
           </div>
           <p className="exlib-basket-hint">
-            Pick exercises here, then send them to the Program Builder where you
-            set the phase, sets, reps and metrics for each one.
+            Pick exercises here and send them to the Program Builder — they stay
+            queued until you click the Basket button in the Program Builder to
+            import them, where you set the phase, sets, reps and metrics for
+            each one.
           </p>
           {basket.length === 0 ? (
             <p className="exlib-basket-empty">Basket is empty — tap the + on any exercise card to add it.</p>
