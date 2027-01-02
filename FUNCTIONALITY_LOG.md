@@ -1,6 +1,6 @@
 # Factor Prep — Functionality Log
 
-> Last updated: 2026-08-06
+> Last updated: 2027-01-02
 > Purpose: Track key functionality and how it was built, so nothing gets lost in future restores or merges.
 
 ---
@@ -95,6 +95,31 @@ Observed slow initial loads on 2026-08-06 dev testing:
 | Exercise Library | ~5s | Unknown | 🟢 Low |
 | Whiteboard | Instant | Instant | ✅ Fine |
 | My Progress | Instant | Instant | ✅ Fine |
+
+---
+
+## ProgramBuilder.jsx
+
+### Draft Autosave (cross-tab) & Refresh Reset
+- **Status:** ✅ Active (reworked 2027-01-02)
+- **How it works:**
+  1. The working draft (cards, form, advanced, mediaUrl, loaded program name) autosaves on every change to `localStorage` key `fp_builder_draft_v1`.
+  2. On mount the draft is restored **from any tab** — so the Exercise Library → "Send to Program Builder" handoff (second tab) keeps the coach's draft, program name and coach notes. Rule: **one Program Builder tab open at a time** (last write wins).
+  3. A full page **refresh** (navigation type `reload`) DELETES the cache instead of restoring — refresh = clean start at defaults.
+  4. The autosave never writes before the mount-time restore completes (`draftRestoredRef` guard), so the initial empty state can no longer clobber the cache.
+- **Key code location:** the two `useEffect`s under "DRAFT AUTOSAVE" in `ProgramBuilder.jsx`
+- **Warning:** if these effects are ever rewritten/restored from an older commit, verify the `reload` check and the `draftRestoredRef` guard survive.
+
+### Basket Import Edit Defaults
+- **Status:** ✅ Active (added 2027-01-02)
+- **How it works:**
+  1. Basket-imported cards arrive blank (no sets/reps/intensity/tempo/rest, default advanced block).
+  2. The **first** right-click/long-press edit of an untouched card opens the Edit Movement form at **defaults** — stale values from earlier manual building (e.g. a unilateral execution, old sets/reps) never leak into the imported card.
+  3. Once any edit is completed (`basketCarryOverSeededRef` set in `addDraftExercise`), subsequent untouched cards open with the **last-used values** — the normal "settings kept for next exercise" carry-over.
+  4. The seed resets on: loading an existing program, a successful full save, and page refresh.
+- **Key code location:** `cardIsUntouched()` + `openEditExercise()` + `addDraftExercise()` in `ProgramBuilder.jsx`
+
+---
 
 ---
 

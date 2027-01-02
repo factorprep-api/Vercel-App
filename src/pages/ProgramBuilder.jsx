@@ -40,9 +40,12 @@ const DEFAULT_ADVANCED = {
 // clears) it. localStorage so the handoff also works across two open tabs.
 const BASKET_QUEUE_KEY = 'fp_exercise_basket_queue_v1';
 
-// Per-tab draft autosave. sessionStorage keeps each browser tab's draft
-// independent (the classic two-tab workflow stays isolated) while surviving
-// same-tab navigation to the Exercise Library / Coach Hub and back.
+// Draft autosave. localStorage keeps the working draft shared across browser
+// tabs, so returning to the builder from ANY tab (including the tab that
+// "Send to Program Builder" navigates) restores the live draft. The rule is
+// one Program Builder tab at a time — last write wins. A full page REFRESH is
+// a deliberate clean start: the cache is dropped and everything resets to its
+// defaults (see the restore effect below).
 const DRAFT_CACHE_KEY = 'fp_builder_draft_v1';
 
 function readBasketQueue() {
@@ -62,6 +65,30 @@ function draftCardIsIncomplete(item) {
   const hasReps = String(item.reps || '').trim() !== '';
   const metricInstead = Boolean(adv.metrics && (adv.metrics.time || adv.metrics.distance));
   return !hasSets || (!hasReps && !metricInstead);
+}
+
+// A basket-imported card arrives blank: no sets/reps/intensity/tempo/rest and
+// the untouched default advanced block. (Loaded program rows always come back
+// with at least sets/reps defaulted to '1', so this signature only matches
+// freshly imported basket cards.)
+function cardIsUntouched(item) {
+  const hasText = String(item.sets || '').trim() !== ''
+    || String(item.reps || '').trim() !== ''
+    || String(item.intensity || '').trim() !== ''
+    || String(item.tempo || '').trim() !== ''
+    || String(item.rest || '').trim() !== '';
+  if (hasText) return false;
+  const adv = item.advanced || {};
+  return adv.execution === DEFAULT_ADVANCED.execution
+    && adv.setType === DEFAULT_ADVANCED.setType
+    && !!adv.metrics
+    && adv.metrics.weight === true
+    && adv.metrics.time === false
+    && adv.metrics.distance === false
+    && !!adv.targets
+    && adv.targets.weight === ''
+    && adv.targets.time === ''
+    && adv.targets.distance === '';
 }
 
 export default function ProgramBuilder() {
@@ -185,31 +212,51 @@ export default function ProgramBuilder() {
   const setsInputRef = useRef(null);
   const prevDraftLengthRef = useRef(0);
   const lastMovedIndexRef = useRef(null);
+  // Guards the autosave against clobbering the cache before the mount-time
+  // restore has read it, and tracks whether an edit has seeded carry-over
+  // values for untouched basket cards (see openEditExercise).
+  const draftRestoredRef = useRef(false);
+  const basketCarryOverSeededRef = useRef(false);
 
   useEffect(() => { loadData(); }, []);
 
   // ===== DRAFT AUTOSAVE: restore exactly where the coach left off =====
   // Navigating to the Exercise Library (or anywhere else) unmounts this
-  // page; the working draft is cached per-tab and restored on return so a
-  // mid-program basket run never loses work.
+  // page; the working draft is cached and restored on return so a
+  // mid-program basket run never loses work — in ANY tab, because the cache
+  // lives in localStorage (one builder tab at a time: last write wins).
+  // A page REFRESH is the exception: the cache is dropped so the builder
+  // opens clean, with everything at its defaults.
   useEffect(() => {
     if (authLoading || !coachEmail) return;
+    let isReload = false;
+    try { isReload = (performance.getEntriesByType('navigation')[0] || {}).type === 'reload'; } catch { /* old browsers: treat as navigation */ }
+    if (isReload) {
+      try { localStorage.removeItem(DRAFT_CACHE_KEY); } catch { /* best-effort */ }
+      draftRestoredRef.current = true;
+      return;
+    }
     try {
-      const cached = JSON.parse(sessionStorage.getItem(DRAFT_CACHE_KEY) || 'null');
-      if (!cached) return;
-      if (Array.isArray(cached.draft) && cached.draft.length > 0) setDraft(cached.draft);
-      if (cached.form && typeof cached.form === 'object') setForm(f => ({ ...f, ...cached.form }));
-      if (cached.advanced && typeof cached.advanced === 'object') setAdvanced({ ...DEFAULT_ADVANCED, ...cached.advanced });
-      if (typeof cached.mediaUrl === 'string') setMediaUrl(cached.mediaUrl);
-      if (typeof cached.loadProgramName === 'string') setLoadProgramName(cached.loadProgramName);
+      const cached = JSON.parse(localStorage.getItem(DRAFT_CACHE_KEY) || 'null');
+      if (cached) {
+        if (Array.isArray(cached.draft) && cached.draft.length > 0) setDraft(cached.draft);
+        if (cached.form && typeof cached.form === 'object') setForm(f => ({ ...f, ...cached.form }));
+        if (cached.advanced && typeof cached.advanced === 'object') setAdvanced({ ...DEFAULT_ADVANCED, ...cached.advanced });
+        if (typeof cached.mediaUrl === 'string') setMediaUrl(cached.mediaUrl);
+        if (typeof cached.loadProgramName === 'string') setLoadProgramName(cached.loadProgramName);
+      }
     } catch { /* a corrupt cache is treated as no cache */ }
+    draftRestoredRef.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, coachEmail]);
 
   useEffect(() => {
     if (authLoading || !coachEmail) return;
+    // Never write before the mount-time restore has read the cache — the
+    // initial empty state would otherwise clobber the coach's draft.
+    if (!draftRestoredRef.current) return;
     try {
-      sessionStorage.setItem(DRAFT_CACHE_KEY, JSON.stringify({ draft, form, advanced, mediaUrl, loadProgramName }));
+      localStorage.setItem(DRAFT_CACHE_KEY, JSON.stringify({ draft, form, advanced, mediaUrl, loadProgramName }));
     } catch { /* storage full / private mode — autosave is best-effort */ }
   }, [draft, form, advanced, mediaUrl, loadProgramName, authLoading, coachEmail]);
 
@@ -434,6 +481,9 @@ export default function ProgramBuilder() {
       setDraft(newDraft);
       setEditingIndex(null);
       lastMovedIndexRef.current = editingIndex; // keep the edited card in view
+      // The completed edit seeds carry-over: the next untouched basket card
+      // opens with these values instead of blanks.
+      basketCarryOverSeededRef.current = true;
       showToast('Exercise updated!');
       return;
     }
@@ -470,6 +520,23 @@ export default function ProgramBuilder() {
     if (!item) return;
     suppressClickRef.current = true; // eat the click that trails the gesture
     setEditingIndex(i);
+    // FIRST EDIT OF AN UNTOUCHED BASKET CARD OPENS BLANK: a card still on its
+    // import defaults (no sets/reps/intensity/tempo/rest, default advanced)
+    // starts the editor from the builder's DEFAULTS — never from whatever the
+    // coach last typed for their own exercises (a stale unilateral execution
+    // or old sets/reps must not leak into the imported card). After one
+    // imported card has been completed (see addDraftExercise), the values the
+    // coach entered carry over to the next untouched card — the normal
+    // "settings kept for next exercise" behavior.
+    if (cardIsUntouched(item) && !basketCarryOverSeededRef.current) {
+      setForm(f => ({ ...f, phase: 'Warm Up', exercise: item.exercise || '', sets: '', reps: '', intensity: '', tempo: '', rest: '' }));
+      setAdvanced(JSON.parse(JSON.stringify(DEFAULT_ADVANCED)));
+      setShowAdvanced(true);
+      setTimeout(() => {
+        document.querySelector('.pb-left')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, 50);
+      return;
+    }
     // CARRY-OVER EDIT: populate the form from the card, but any field the
     // card leaves blank (basket-imported cards arrive without sets/reps)
     // keeps the last-used value instead of resetting to empty — after the
@@ -650,7 +717,8 @@ export default function ProgramBuilder() {
       if (res.status === 'Success') {
         localStorage.removeItem('fp_program_data');
         localStorage.removeItem('fp_builder_data_v3');
-        sessionStorage.removeItem(DRAFT_CACHE_KEY); // fully saved — nothing to restore
+        localStorage.removeItem(DRAFT_CACHE_KEY); // fully saved — nothing to restore
+        basketCarryOverSeededRef.current = false; // fresh builder — the first basket edit opens blank again
 
         showToast(loadProgramName && loadProgramName !== finalName ? 'Saved as new program!' : 'Program saved!');
         // Non-fatal issues from the save (e.g. corrupt advanced settings
@@ -703,6 +771,7 @@ export default function ProgramBuilder() {
   function handleLoadExisting() {
     if (!loadProgramName) { showToast('Select a program to edit.', true); return; }
     setEditingIndex(null);
+    basketCarryOverSeededRef.current = false; // freshly loaded program — the first basket edit opens blank again
     const programRows = programs.slice(1).filter(row => {
       const name = String(row[0] || '').trim();
       const owner = String(row[11] || '').trim();
